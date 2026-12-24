@@ -3,17 +3,17 @@ package com.vibecode.vibetube.adblock
 import com.vibecode.vibetube.data.AppPreferences
 
 /**
- * VibeTube v3.6 — FastSync Zero-Crash Script.
- * Fixes all 4 real-world bugs verified via Chrome DevTools Protocol against live m.youtube.com:
- * 1. Guarded document.documentElement === null at document-start (via instant MutationObserver)
- *    so styles, gestures, auto-unmute, and heartbeat NEVER abort on either Home or direct /watch.
- * 2. Zero .innerHTML assignments anywhere (uses createElementNS for SVGs) so YouTube's
- *    TrustedHTML CSP NEVER throws TypeError on header/collapse icons or lightweightTick.
- * 3. Safe fetch/JSON ad stripping covering /youtubei/v1/get_watch + /player + /next + /browse + /search,
- *    preserving resp.url, removing stale content-encoding/content-length headers, returning original
- *    Response when 0 ads stripped, and strictly protecting slimVideoMetadataSectionRenderer & Comments.
- * 4. Watch-page scroll-to-top, zero-overlap layout guard, scoped chip-bar hiding (keeps Comments
- *    sort chips intact), and self-healing fallback header if YouTube SPA ever omits metadata.
+ * VibeTube v3.7 — Pure Native Watch UI + Surgical Player-Only Ad Stripper.
+ *
+ * Key architectural fix in v3.7:
+ * - NEVER mutates ytInitialData, watchNextResponse, /youtubei/v1/next, /browse, or /search JSON!
+ *   (Mutating logged-in watchNextResponse/ytInitialData with Vietnam watch adSlots broke YouTube's
+ *    watch-next hydration and dropped slimVideoMetadataSectionRenderer + Comments!)
+ * - Pre-roll & mid-roll VIDEO ads are stripped surgically ONLY from playerResponse objects
+ *   (identified by streamingData / playabilityStatus), plus runtime ad-skipper & network AdBlocker.
+ * - Feed & Watch banner ads (ShopeePay, Shopee, promoted cards) are hidden 100% cleanly via CSS.
+ * - Zero fake fallback boxes: YouTube's authentic native Title, @channel, Subscribe, Like/Dislike,
+ *   Share, Description sheet, and Comments card render identically to the official YouTube app!
  */
 object VibeScripts {
 
@@ -28,8 +28,8 @@ object VibeScripts {
 (function() {
   'use strict';
   if (window.top !== window.self) return;
-  if (window.__VIBE_V36_INIT__) return;
-  window.__VIBE_V36_INIT__ = true;
+  if (window.__VIBE_V37_INIT__) return;
+  window.__VIBE_V37_INIT__ = true;
 
   const CFG = {
     adBlock: $adBlock,
@@ -80,28 +80,6 @@ object VibeScripts {
       svg.appendChild(p);
     }
     return svg;
-  }
-
-  // Latest videoDetails captured from player/get_watch responses for safety-net metadata recovery
-  const videoMetaCache = Object.create(null);
-  function captureVideoDetails(obj) {
-    if (!obj || typeof obj !== 'object') return;
-    try {
-      if (Array.isArray(obj)) {
-        for (let i = 0; i < obj.length; i++) captureVideoDetails(obj[i]);
-        return;
-      }
-      const pr = obj.playerResponse || obj;
-      const vd = pr && pr.videoDetails;
-      if (vd && vd.videoId && vd.title) {
-        videoMetaCache[vd.videoId] = {
-          videoId: vd.videoId,
-          title: String(vd.title || ''),
-          author: String(vd.author || ''),
-          viewCount: String(vd.viewCount || '')
-        };
-      }
-    } catch (_) {}
   }
 
   // =========================================================================
@@ -199,83 +177,47 @@ object VibeScripts {
         } catch (_) {}
       }
     }, true);
+
+    try {
+      const origBehindPush = history.pushState.bind(history);
+      history.pushState = function(state, title, url) {
+        if (typeof url === 'string' && isWatchUrl(url)) {
+          try {
+            const full = new URL(url, window.location.origin).href;
+            if (window.VibeBridge && window.VibeBridge.openVideoFromBehind) {
+              window.VibeBridge.openVideoFromBehind(full);
+              return;
+            }
+          } catch (_) {}
+        }
+        return origBehindPush.apply(this, arguments);
+      };
+    } catch (_) {}
   }
 
   // =========================================================================
-  // 4. SAFE JSON AD STRIPPER (Strictly preserves Title, Channel & Comments!)
+  // 4. SURGICAL PLAYER-ONLY AD STRIPPER
+  //    ONLY removes pre-roll/mid-roll ad keys on playerResponse objects.
+  //    NEVER mutates watchNextResponse or ytInitialData -> Title, Channel,
+  //    Subscribe, Like/Dislike & Comments are 100% untouched native YouTube!
   // =========================================================================
-  function isProtectedNode(item) {
-    if (!item || typeof item !== 'object') return false;
-    return !!(
-      item.slimVideoMetadataSectionRenderer ||
-      item.slimVideoInformationRenderer ||
-      item.slimVideoActionBarRenderer ||
-      item.slimOwnerRenderer ||
-      item.videoMetadataCarouselViewModel ||
-      item.commentsEntryPointHeaderRenderer ||
-      item.engagementPanelSectionListRenderer
-    );
-  }
+  const PLAYER_AD_KEYS = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams'];
 
-  function isAdNode(item) {
-    if (!item || typeof item !== 'object') return false;
-    if (isProtectedNode(item)) return false;
-    return !!(
-      item.adSlotRenderer ||
-      item.promotedSparklesWebRenderer ||
-      item.promotedVideoRenderer ||
-      item.compactPromotedVideoRenderer ||
-      item.displayAdRenderer ||
-      item.statementBannerRenderer ||
-      item.inFeedAdLayoutRenderer ||
-      (item.richItemRenderer &&
-        item.richItemRenderer.content &&
-        (item.richItemRenderer.content.adSlotRenderer ||
-          item.richItemRenderer.content.promotedSparklesWebRenderer))
-    );
-  }
-
-  function stripAdsFromJson(obj) {
-    if (!obj || typeof obj !== 'object') return 0;
+  function stripPlayerResponseOnly(pr) {
+    if (!pr || typeof pr !== 'object' || Array.isArray(pr)) return 0;
+    // Strictly verify this is a playerResponse (NOT watchNextResponse / ytInitialData!)
+    if (!('streamingData' in pr) && !('playabilityStatus' in pr) && !('videoDetails' in pr)) {
+      return 0;
+    }
     let stripped = 0;
-
-    function walk(node) {
-      if (!node || typeof node !== 'object') return;
-      if (Array.isArray(node)) {
-        for (let i = node.length - 1; i >= 0; i--) {
-          const item = node[i];
-          if (!item || typeof item !== 'object') continue;
-          if (isAdNode(item)) {
-            node.splice(i, 1);
-            stripped++;
-            continue;
-          }
-          // Walk children FIRST so Title/Channel/Comments inside itemSectionRenderer are preserved,
-          // while individual adSlotRenderer children inside it are cleanly removed!
-          const hadSectionContents =
-            item.itemSectionRenderer &&
-            Array.isArray(item.itemSectionRenderer.contents) &&
-            item.itemSectionRenderer.contents.length > 0;
-          walk(item);
-          if (hadSectionContents && item.itemSectionRenderer.contents.length === 0) {
-            node.splice(i, 1);
-          }
-        }
-        return;
-      }
-      for (const key in node) {
-        if (!Object.prototype.hasOwnProperty.call(node, key)) continue;
-        if (key === 'adPlacements' || key === 'playerAds' || key === 'adSlots' || key === 'adBreakHeartbeatParams') {
-          const val = node[key];
-          stripped += Array.isArray(val) ? Math.max(1, val.length) : 1;
-          delete node[key];
-        } else if (typeof node[key] === 'object' && node[key] !== null) {
-          walk(node[key]);
-        }
+    for (let i = 0; i < PLAYER_AD_KEYS.length; i++) {
+      const k = PLAYER_AD_KEYS[i];
+      if (k in pr) {
+        const val = pr[k];
+        stripped += Array.isArray(val) ? Math.max(1, val.length) : 1;
+        delete pr[k];
       }
     }
-
-    try { walk(obj); } catch (_) {}
     if (stripped > 0) notifyAdBlocked(stripped);
     return stripped;
   }
@@ -287,8 +229,7 @@ object VibeScripts {
         configurable: true,
         get: () => _initPlayer,
         set: (val) => {
-          captureVideoDetails(val);
-          stripAdsFromJson(val);
+          stripPlayerResponseOnly(val);
           _initPlayer = val;
         }
       });
@@ -299,20 +240,25 @@ object VibeScripts {
       window.fetch = async function(input, init) {
         const url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
         const resp = await origFetch.apply(this, arguments);
-        if (
-          url.includes('/youtubei/v1/player') ||
-          url.includes('/youtubei/v1/next') ||
-          url.includes('/youtubei/v1/get_watch') ||
-          url.includes('/youtubei/v1/browse') ||
-          url.includes('/youtubei/v1/search')
-        ) {
+        // ONLY intercept /youtubei/v1/player and /youtubei/v1/get_watch (playerResponse part only!)
+        if (url.includes('/youtubei/v1/player') || url.includes('/youtubei/v1/get_watch')) {
           try {
             const data = await resp.clone().json();
-            captureVideoDetails(data);
-            const stripped = stripAdsFromJson(data);
+            let stripped = 0;
+            if (Array.isArray(data)) {
+              for (let i = 0; i < data.length; i++) {
+                if (data[i] && data[i].playerResponse) {
+                  stripped += stripPlayerResponseOnly(data[i].playerResponse);
+                }
+              }
+            } else {
+              stripped += stripPlayerResponseOnly(data);
+              if (data && data.playerResponse) {
+                stripped += stripPlayerResponseOnly(data.playerResponse);
+              }
+            }
             if (stripped === 0) return resp;
 
-            // Build clean headers without stale content-encoding / content-length
             const cleanHeaders = new Headers();
             resp.headers.forEach((v, k) => {
               const lk = k.toLowerCase();
@@ -342,12 +288,10 @@ object VibeScripts {
     const origParse = JSON.parse;
     JSON.parse = function(text, reviver) {
       const parsed = origParse.call(this, text, reviver);
-      if (parsed && typeof parsed === 'object') {
-        if ('videoDetails' in parsed || 'playerResponse' in parsed) {
-          captureVideoDetails(parsed);
-        }
-        if ('adPlacements' in parsed || 'playerAds' in parsed || 'adSlots' in parsed) {
-          stripAdsFromJson(parsed);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        // ONLY strip if parsed is a playerResponse (NEVER ytInitialData / watchNextResponse!)
+        if ('streamingData' in parsed || 'playabilityStatus' in parsed) {
+          stripPlayerResponseOnly(parsed);
         }
       }
       return parsed;
@@ -355,13 +299,14 @@ object VibeScripts {
   }
 
   // =========================================================================
-  // 5. PURE-CSS LAYOUT POLISH (100% Preserves Video Title, Channel & Comments!)
+  // 5. PURE-CSS AD HIDING & WATCH LAYOUT POLISH
   // =========================================================================
   function buildCssText() {
     let css = `
       html, body, ytm-app {
         background-color: #000000 !important;
       }
+      /* Hide all display/feed/watch banner ads (ShopeePay, Shopee, promoted cards) purely in CSS */
       ytm-promoted-sparkles-web-renderer,
       ytm-promoted-video-renderer,
       ytm-companion-ad-renderer,
@@ -369,6 +314,10 @@ object VibeScripts {
       ytm-ad-slot-renderer,
       ytm-in-feed-ad-layout-renderer,
       ad-slot-renderer,
+      ytm-item-section-renderer:has(> ytm-ad-slot-renderer:only-child),
+      ytm-item-section-renderer:has(> ad-slot-renderer:only-child),
+      ytm-item-section-renderer:has(> ytm-promoted-sparkles-web-renderer:only-child),
+      ytm-item-section-renderer:has(> ytm-in-feed-ad-layout-renderer:only-child),
       .ad-showing .video-ads,
       .ytp-ad-module,
       .ytp-ad-overlay-container,
@@ -384,32 +333,20 @@ object VibeScripts {
       .ytm-unmute-button {
         display: none !important;
         height: 0 !important;
+        min-height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
         visibility: hidden !important;
         pointer-events: none !important;
       }
 
-      /* Hide redundant All / Related filter chip bar on watch screen ONLY
-         (Strictly excludes Comments sort chips inside engagement panels!) */
-      html.vibe-on-watch ytm-related-chip-cloud-renderer,
-      html.vibe-on-watch .related-chips-slot-wrapper,
-      html.vibe-on-watch ytm-single-column-watch-next-results-renderer > ytm-feed-filter-chip-bar-renderer,
-      html.vibe-on-watch .related-items-container ytm-chip-cloud-renderer {
+      /* Hide ONLY the redundant All / Related chip bar itself — NEVER hide .related-chips-slot-wrapper
+         because on logged-in YouTube mobile, .related-chips-slot-wrapper wraps Title + Channel + Comments! */
+      html.vibe-on-watch ytm-related-chip-cloud-renderer {
         display: none !important;
         height: 0 !important;
         margin: 0 !important;
         padding: 0 !important;
-      }
-
-      /* Strictly guarantee native Title, Channel, Subscribe, and Comments stay visible */
-      html.vibe-on-watch:not(.vibe-pip-mode) ytm-slim-video-metadata-section-renderer {
-        display: flex !important;
-        visibility: visible !important;
-        opacity: 1 !important;
-      }
-      html.vibe-on-watch:not(.vibe-pip-mode) ytm-comments-entry-point-header-renderer,
-      html.vibe-on-watch:not(.vibe-pip-mode) video-metadata-carousel-view-model {
-        visibility: visible !important;
-        opacity: 1 !important;
       }
 
       /* Classic YouTube Red Progress Bar */
@@ -442,45 +379,6 @@ object VibeScripts {
       }
       html.vibe-on-watch:not(.vibe-pip-mode):not(.vibe-mini-mode) #vibe-watch-collapse {
         display: flex;
-      }
-
-      /* Safety-net fallback metadata card (ONLY shown if YouTube SPA ever fails to render native title) */
-      #vibe-meta-fallback {
-        padding: 12px 14px 10px 14px;
-        background: #000000;
-        color: #f4f4f5;
-        font-family: Roboto, sans-serif;
-        border-bottom: 1px solid #18181b;
-      }
-      #vibe-meta-fallback .vmf-title {
-        font-size: 17px;
-        font-weight: 700;
-        line-height: 1.3;
-        color: #ffffff;
-        margin: 0 0 6px 0;
-      }
-      #vibe-meta-fallback .vmf-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-      }
-      #vibe-meta-fallback .vmf-sub {
-        font-size: 12.5px;
-        color: #a1a1aa;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      #vibe-meta-fallback .vmf-reload {
-        background: #27272a;
-        color: #f4f4f5;
-        border: none;
-        border-radius: 999px;
-        padding: 6px 12px;
-        font-size: 12px;
-        font-weight: 600;
-        flex-shrink: 0;
       }
 
       /* Gesture feedback overlays */
@@ -527,33 +425,21 @@ object VibeScripts {
         visibility: hidden !important;
       }
 
-      /* Full-bleed clean video for Android System PiP mode */
-      html.vibe-pip-mode, html.vibe-pip-mode body {
-        overflow: hidden !important;
-        background: #000000 !important;
-      }
-      html.vibe-pip-mode ytm-mobile-topbar-renderer,
-      html.vibe-pip-mode ytm-pivot-bar-renderer,
-      html.vibe-pip-mode ytm-watch-metadata,
-      html.vibe-pip-mode ytm-slim-video-metadata-section-renderer,
-      html.vibe-pip-mode ytm-item-section-renderer,
-      html.vibe-pip-mode .watch-below-the-player,
+      /* Android System PiP mode: DO NOT resize or position:fixed <video>!
+         Android natively locks WebView at full width and GPU-scales the exact 16:9 video frame
+         to fill the entire PiP window edge-to-edge. We only hide overlays/sheets cleanly. */
       html.vibe-pip-mode .player-controls-content,
-      html.vibe-pip-mode #player-control-overlay {
+      html.vibe-pip-mode #player-control-overlay,
+      html.vibe-pip-mode .ytm-player-controls-top,
+      html.vibe-pip-mode .ytm-player-controls-bottom,
+      html.vibe-pip-mode #vibe-watch-collapse,
+      html.vibe-pip-mode panel-container,
+      html.vibe-pip-mode bottom-sheet-container,
+      html.vibe-pip-mode snackbar-container,
+      html.vibe-pip-mode .ytp-spinner,
+      html.vibe-pip-mode .ytp-bezel {
         display: none !important;
         visibility: hidden !important;
-      }
-      html.vibe-pip-mode video {
-        position: fixed !important;
-        top: 0 !important;
-        left: 0 !important;
-        width: 100vw !important;
-        height: 100vh !important;
-        max-width: 100vw !important;
-        max-height: 100vh !important;
-        object-fit: contain !important;
-        background: #000000 !important;
-        z-index: 2147483647 !important;
       }
     `;
 
@@ -603,7 +489,7 @@ object VibeScripts {
     }
   }
 
-  // Immediately inject as soon as document.documentElement exists (before first paint!)
+  // Inject styles the instant document.documentElement exists (before first paint!)
   if (!injectStyles()) {
     try {
       const rootObs = new MutationObserver(() => {
@@ -617,12 +503,13 @@ object VibeScripts {
   }
 
   // =========================================================================
-  // 6. EVENT-DRIVEN ROUTE SYNC + GUARANTEED VISIBLE WATCH TITLE & COMMENTS
+  // 6. EVENT-DRIVEN ROUTE SYNC + SCROLL-TO-TOP + ZERO-OVERLAP GUARD
   // =========================================================================
   let lastRouteKey = '';
   let lastWatchVid = '';
   let watchEnteredAt = 0;
   let userScrolledWatch = false;
+  let lastDiagSent = '';
 
   function getVideoId() {
     try {
@@ -648,111 +535,47 @@ object VibeScripts {
     } catch (_) {}
   }
 
-  function removeFallbackMeta() {
-    const fb = document.getElementById('vibe-meta-fallback');
-    if (fb && fb.parentNode) fb.parentNode.removeChild(fb);
-  }
-
-  function renderFallbackMeta(below, vid) {
+  function reportWatchDiagIfNeeded() {
     try {
-      const cached = (vid && videoMetaCache[vid]) || null;
-      const rawTitle = (cached && cached.title) || document.title.replace(/\s*-\s*YouTube\s*$/i, '').trim();
-      if (!rawTitle || rawTitle === 'YouTube' || rawTitle === 'VibeTube') return;
-
-      let fb = document.getElementById('vibe-meta-fallback');
-      if (fb && fb.getAttribute('data-vid') === vid) return;
-      removeFallbackMeta();
-
-      fb = document.createElement('div');
-      fb.id = 'vibe-meta-fallback';
-      fb.setAttribute('data-vid', vid || '');
-
-      const h = document.createElement('div');
-      h.className = 'vmf-title';
-      h.textContent = rawTitle;
-      fb.appendChild(h);
-
-      const row = document.createElement('div');
-      row.className = 'vmf-row';
-
-      const sub = document.createElement('div');
-      sub.className = 'vmf-sub';
-      const parts = [];
-      if (cached && cached.author) parts.push(cached.author);
-      if (cached && cached.viewCount) {
-        const n = Number(cached.viewCount);
-        if (isFinite(n) && n > 0) parts.push(n.toLocaleString() + ' lượt xem');
+      if (!isWatchRoute() || !window.VibeBridge || !window.VibeBridge.onWatchDiag) return;
+      const wn = document.querySelector('ytm-single-column-watch-next-results-renderer');
+      const kids = wn ? Array.prototype.slice.call(wn.children, 0, 6).map(c =>
+        c.tagName.toLowerCase().replace(/^ytm-/, '') + ':' + Math.round(c.getBoundingClientRect().height)
+      ).join(',') : 'no-wn';
+      const meta = document.querySelector('ytm-slim-video-metadata-section-renderer');
+      const mInfo = meta ? ('m=' + Math.round(meta.getBoundingClientRect().top) + '/' + Math.round(meta.getBoundingClientRect().height)) : 'm=null';
+      const msg = mInfo + ' sy=' + Math.round(window.scrollY) + ' [' + kids + ']';
+      if (msg !== lastDiagSent) {
+        lastDiagSent = msg;
+        window.VibeBridge.onWatchDiag(msg);
       }
-      sub.textContent = parts.join(' · ') || 'YouTube';
-      row.appendChild(sub);
-
-      const btn = document.createElement('button');
-      btn.className = 'vmf-reload';
-      btn.type = 'button';
-      btn.textContent = 'Hiện bình luận';
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        window.location.reload();
-      });
-      row.appendChild(btn);
-
-      fb.appendChild(row);
-      below.insertBefore(fb, below.firstChild);
     } catch (_) {}
   }
 
-  function ensureWatchMetaVisible(allowFallback) {
+  function ensureWatchLayoutClean() {
     try {
-      if (!isWatchRoute()) {
-        removeFallbackMeta();
-        return;
-      }
-      if (!document.documentElement) return;
+      if (!isWatchRoute() || !document.documentElement) return;
       if (document.documentElement.classList.contains('vibe-mini-mode') ||
           document.documentElement.classList.contains('vibe-pip-mode')) return;
 
-      const player = document.querySelector('#player-container-id, .player-container');
-      const below = document.querySelector('.watch-below-the-player, ytm-single-column-watch-next-results-renderer');
-      const meta = document.querySelector('ytm-slim-video-metadata-section-renderer, ytm-watch-metadata');
-
-      if (!userScrolledWatch && (Date.now() - watchEnteredAt) < 2000) {
+      if (!userScrolledWatch && (Date.now() - watchEnteredAt) < 1800) {
         resetWatchScrollToTop();
       }
 
-      if (meta && meta.getBoundingClientRect().height > 12) {
-        removeFallbackMeta();
-        if (player && below && window.scrollY < 4) {
-          const pr = player.getBoundingClientRect();
-          const mr = meta.getBoundingClientRect();
-          // If native title ever slips behind fixed player (e.g. collapsed placeholder), fix exact spacer!
-          if (pr.height > 80 && mr.top < pr.bottom - 4) {
-            const placeholder = document.querySelector('ytm-watch .player-placeholder, ytm-watch .player-size');
-            if (placeholder && placeholder.getBoundingClientRect().height < pr.height - 4) {
-              placeholder.style.setProperty('min-height', Math.ceil(pr.height) + 'px', 'important');
-            } else {
-              const curMt = parseFloat(window.getComputedStyle(below).marginTop) || 0;
-              const fixPx = Math.ceil(pr.bottom - mr.top);
-              below.style.setProperty('margin-top', (curMt + fixPx) + 'px', 'important');
-            }
+      const player = document.querySelector('#player-container-id, .player-container');
+      const meta = document.querySelector('ytm-slim-video-metadata-section-renderer, ytm-watch-metadata');
+      const below = document.querySelector('.watch-below-the-player, ytm-single-column-watch-next-results-renderer');
+      if (player && meta && below && window.scrollY < 4) {
+        const pr = player.getBoundingClientRect();
+        const mr = meta.getBoundingClientRect();
+        if (pr.height > 80 && mr.height > 10 && mr.top < pr.bottom - 4) {
+          const placeholder = document.querySelector('ytm-watch .player-placeholder, ytm-watch .player-size');
+          if (placeholder && placeholder.getBoundingClientRect().height < pr.height - 4) {
+            placeholder.style.setProperty('min-height', Math.ceil(pr.height) + 'px', 'important');
           }
         }
-        return;
       }
-
-      // If native title still absent after 1.8s on /watch, show safety-net fallback cleanly
-      if (allowFallback && below && (Date.now() - watchEnteredAt) >= 1800) {
-        if (player && window.scrollY < 4) {
-          const pr = player.getBoundingClientRect();
-          const br = below.getBoundingClientRect();
-          if (pr.height > 80 && br.top < pr.bottom - 4) {
-            const placeholder = document.querySelector('ytm-watch .player-placeholder, ytm-watch .player-size');
-            if (placeholder && placeholder.getBoundingClientRect().height < pr.height - 4) {
-              placeholder.style.setProperty('min-height', Math.ceil(pr.height) + 'px', 'important');
-            }
-          }
-        }
-        renderFallbackMeta(below, getVideoId());
-      }
+      reportWatchDiagIfNeeded();
     } catch (_) {}
   }
 
@@ -772,14 +595,12 @@ object VibeScripts {
         lastWatchVid = vid;
         watchEnteredAt = Date.now();
         userScrolledWatch = false;
-        removeFallbackMeta();
         resetWatchScrollToTop();
-        setTimeout(() => ensureWatchMetaVisible(false), 320);
-        setTimeout(() => ensureWatchMetaVisible(false), 900);
-        setTimeout(() => ensureWatchMetaVisible(true), 2000);
+        setTimeout(ensureWatchLayoutClean, 350);
+        setTimeout(ensureWatchLayoutClean, 1100);
+        setTimeout(ensureWatchLayoutClean, 2200);
       } else if (!onWatch) {
         lastWatchVid = '';
-        removeFallbackMeta();
       }
 
       if (!CFG.isBehindBrowse) {
@@ -810,7 +631,7 @@ object VibeScripts {
     window.addEventListener('yt-navigate-start', syncRouteState, { passive: true });
     window.addEventListener('yt-navigate-finish', () => {
       syncRouteState();
-      if (isWatchRoute()) ensureWatchMetaVisible(false);
+      if (isWatchRoute()) ensureWatchLayoutClean();
     }, { passive: true });
   } catch (_) {}
 
@@ -927,8 +748,8 @@ object VibeScripts {
   }
 
   function bindGestures() {
-    if (CFG.isBehindBrowse || window.__VIBE_GESTURES_V36__) return;
-    window.__VIBE_GESTURES_V36__ = true;
+    if (CFG.isBehindBrowse || window.__VIBE_GESTURES_V37__) return;
+    window.__VIBE_GESTURES_V37__ = true;
 
     document.addEventListener('touchstart', function(e) {
       if (!isWatchRoute() || e.touches.length !== 1) return;
@@ -941,7 +762,6 @@ object VibeScripts {
       const rect = video.getBoundingClientRect();
       const t = e.touches[0];
 
-      // Mark user-initiated interaction below the video so we never fight their scroll
       if (t.clientY > rect.bottom) {
         userScrolledWatch = true;
         return;
@@ -1009,6 +829,62 @@ object VibeScripts {
   // 9. LIGHTWEIGHT 800ms HEARTBEAT (Zero crashes, zero layout thrash!)
   // =========================================================================
   let lastVideoId = '', unmutedId = '', sponsorSegments = [], lastStateKey = '', readySentId = '';
+  let userPaused = false;
+  let pipResumeUntil = 0;
+  let lastPlayingAt = 0;
+  let hookedVideoEl = null;
+
+  function getChannelName() {
+    try {
+      const ch = document.querySelector(
+        'ytm-slim-video-metadata-section-renderer .slim-owner-channel-name, ' +
+        'ytm-slim-video-metadata-section-renderer .ytm-channel-name, ' +
+        'ytm-slim-video-metadata-section-renderer a[href^="/@"], ' +
+        'ytm-slim-video-metadata-section-renderer a[href^="/channel/"]'
+      );
+      if (ch && ch.textContent) {
+        const t = ch.textContent.trim();
+        if (t) return t;
+      }
+    } catch (_) {}
+    return 'YouTube';
+  }
+
+  function bindVideoPauseGuard(video) {
+    if (!video || hookedVideoEl === video) return;
+    hookedVideoEl = video;
+    video.addEventListener('play', () => {
+      userPaused = false;
+      lastPlayingAt = Date.now();
+    }, { passive: true });
+    video.addEventListener('pause', () => {
+      // If Android PiP / Home transition fires an involuntary pause while user didn't pause, resume immediately!
+      if (!userPaused && Date.now() < pipResumeUntil && !video.ended) {
+        setTimeout(() => {
+          if (!userPaused && video.paused && !video.ended) {
+            video.play().catch(() => {});
+          }
+        }, 120);
+      }
+    }, { passive: true });
+  }
+
+  function syncWebMediaSessionHandlers() {
+    try {
+      if (!('mediaSession' in navigator) || !navigator.mediaSession) return;
+      const ms = navigator.mediaSession;
+      const safeSet = (act, fn) => { try { ms.setActionHandler(act, fn); } catch (_) {} };
+      safeSet('play', () => window.__VIBE_CONTROLS__.play());
+      safeSet('pause', () => window.__VIBE_CONTROLS__.pause());
+      safeSet('seekbackward', () => window.__VIBE_CONTROLS__.seekBy(-10));
+      safeSet('seekforward', () => window.__VIBE_CONTROLS__.seekBy(10));
+      safeSet('previoustrack', () => window.__VIBE_CONTROLS__.seekBy(-10));
+      safeSet('nexttrack', () => window.__VIBE_CONTROLS__.seekBy(10));
+      safeSet('seekto', (d) => {
+        if (d && typeof d.seekTime === 'number') window.__VIBE_CONTROLS__.seekTo(d.seekTime);
+      });
+    } catch (_) {}
+  }
 
   function fetchSponsor(vid) {
     if (!CFG.sponsorBlock || !vid) return;
@@ -1039,10 +915,11 @@ object VibeScripts {
       }
 
       if (isWatchRoute()) {
-        ensureWatchMetaVisible(true);
+        ensureWatchLayoutClean();
       }
 
       if (video) {
+        bindVideoPauseGuard(video);
         const adShowing = CFG.adBlock && !!document.querySelector('.ad-showing, .ad-interrupting');
         if (adShowing) {
           video.muted = true;
@@ -1064,25 +941,35 @@ object VibeScripts {
           }
         }
 
-        if (isFinite(video.duration) && video.duration > 0) {
-          const permille = Math.round((video.currentTime / video.duration) * 1000);
-          try { if (window.VibeBridge && window.VibeBridge.onProgressUpdate) window.VibeBridge.onProgressUpdate(permille); } catch (_) {}
+        const posMs = isFinite(video.currentTime) ? Math.max(0, Math.round(video.currentTime * 1000)) : 0;
+        const durMs = (isFinite(video.duration) && video.duration > 0) ? Math.round(video.duration * 1000) : 0;
+        if (durMs > 0) {
+          const permille = Math.round((posMs / durMs) * 1000);
+          try {
+            if (window.VibeBridge && window.VibeBridge.onProgressUpdate) {
+              window.VibeBridge.onProgressUpdate(permille, posMs, durMs);
+            }
+          } catch (_) {}
         }
 
         if (video.readyState >= 2 && vid && readySentId !== vid) {
           readySentId = vid;
-          ensureWatchMetaVisible(false);
+          ensureWatchLayoutClean();
+          syncWebMediaSessionHandlers();
           try { if (window.VibeBridge && window.VibeBridge.onVideoReady) window.VibeBridge.onVideoReady(); } catch (_) {}
         }
 
         const isPlaying = !video.paused && !video.ended && video.readyState >= 2;
+        if (isPlaying) lastPlayingAt = Date.now();
         const title = document.title.replace(/\s*-\s*YouTube\s*$/i, '').trim() || 'VibeTube';
-        const stateKey = vid + '|' + isPlaying + '|' + title;
+        const channel = getChannelName();
+        const stateKey = vid + '|' + isPlaying + '|' + title + '|' + channel + '|' + (durMs > 0 ? Math.round(durMs / 1000) : 0);
         if (stateKey !== lastStateKey) {
           lastStateKey = stateKey;
+          syncWebMediaSessionHandlers();
           try {
             if (window.VibeBridge && window.VibeBridge.onVideoStateChanged) {
-              window.VibeBridge.onVideoStateChanged(vid, title, 'YouTube', isPlaying, true);
+              window.VibeBridge.onVideoStateChanged(vid, title, channel, isPlaying, true, posMs, durMs);
             }
           } catch (_) {}
         }
@@ -1090,7 +977,7 @@ object VibeScripts {
         lastStateKey = 'NONE';
         try {
           if (window.VibeBridge && window.VibeBridge.onVideoStateChanged) {
-            window.VibeBridge.onVideoStateChanged('', 'VibeTube', '', false, false);
+            window.VibeBridge.onVideoStateChanged('', 'VibeTube', '', false, false, 0, 0);
           }
         } catch (_) {}
       }
@@ -1098,22 +985,78 @@ object VibeScripts {
   }
 
   window.__VIBE_CONTROLS__ = {
-    togglePlay: () => { const v = document.querySelector('video'); if (!v) return; if (v.paused) v.play().catch(() => {}); else v.pause(); },
-    play: () => { const v = document.querySelector('video'); if (v) v.play().catch(() => {}); },
-    pause: () => { const v = document.querySelector('video'); if (v) v.pause(); },
-    seekBy: (s) => { const v = document.querySelector('video'); if (v && isFinite(v.duration)) v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + s)); },
+    togglePlay: () => {
+      const v = document.querySelector('video');
+      if (!v) return;
+      if (v.paused) {
+        userPaused = false;
+        v.play().catch(() => {});
+      } else {
+        userPaused = true;
+        pipResumeUntil = 0;
+        v.pause();
+      }
+      setTimeout(lightweightTick, 120);
+    },
+    play: () => {
+      userPaused = false;
+      const v = document.querySelector('video');
+      if (v) v.play().catch(() => {});
+      setTimeout(lightweightTick, 120);
+    },
+    pause: () => {
+      userPaused = true;
+      pipResumeUntil = 0;
+      const v = document.querySelector('video');
+      if (v) v.pause();
+      setTimeout(lightweightTick, 120);
+    },
+    seekBy: (s) => {
+      const v = document.querySelector('video');
+      if (v && isFinite(v.duration)) {
+        v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + s));
+        setTimeout(lightweightTick, 120);
+      }
+    },
+    seekTo: (sec) => {
+      const v = document.querySelector('video');
+      if (v && isFinite(v.duration) && isFinite(sec)) {
+        v.currentTime = Math.max(0, Math.min(v.duration, sec));
+        setTimeout(lightweightTick, 120);
+      }
+    },
     setMiniMode: (on) => {
       setHtmlClass('vibe-mini-mode', !!on);
       if (on) {
         const v = document.querySelector('video');
-        if (v && !v.ended && v.paused) {
+        if (v && !v.ended && v.paused && !userPaused) {
           v.play().catch(() => {});
         }
       }
     },
     setPipMode: (on) => {
       setHtmlClass('vibe-pip-mode', !!on);
-      if (on) { const v = document.querySelector('video'); if (v && v.paused) v.play().catch(() => {}); }
+      if (on) {
+        const v = document.querySelector('video');
+        const wasPlaying = v && (!v.paused || (Date.now() - lastPlayingAt) < 2000);
+        if (wasPlaying && !userPaused) {
+          pipResumeUntil = Date.now() + 2600;
+          const keepAlive = () => {
+            const cur = document.querySelector('video');
+            if (cur && cur.paused && !cur.ended && !userPaused) {
+              cur.play().catch(() => {});
+            }
+          };
+          keepAlive();
+          setTimeout(keepAlive, 160);
+          setTimeout(keepAlive, 450);
+          setTimeout(keepAlive, 950);
+          setTimeout(keepAlive, 1600);
+        }
+        syncWebMediaSessionHandlers();
+      } else {
+        pipResumeUntil = 0;
+      }
     }
   };
 

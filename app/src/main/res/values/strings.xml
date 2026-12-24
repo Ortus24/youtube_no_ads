@@ -13,8 +13,9 @@
     <string name="action_pause">Tạm dừng</string>
     <string name="action_rewind">Lùi 10 giây</string>
     <string name="action_forward">Tua 10 giây</string>
+    <string name="action_close">Đóng cửa sổ nhỏ</string>
 
-    <string name="settings_title">Cài đặt VibeTube v3.6</string>
+    <string name="settings_title">Cài đặt VibeTube v3.10</string>
     <string name="settings_blocked_summary">Đã chặn %1$d quảng cáo · Đồng bộ 100%% tài khoản YouTube</string>
 
     <string name="setting_adblock">Chặn quảng cáo YouTube</string>

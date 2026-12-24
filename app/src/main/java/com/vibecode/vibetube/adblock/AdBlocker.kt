@@ -46,11 +46,8 @@ object AdBlocker {
         "/pagead/",
         "/ptracking",
         "/get_midroll_info",
-        "/youtubei/v1/log_event",
         "/youtubei/v1/ad_break",
-        "/pcs/activeview",
-        "/error_204",
-        "/generate_204"
+        "/pcs/activeview"
     )
 
     private val BLOCKED_QUERY_FRAGMENTS = arrayOf(
