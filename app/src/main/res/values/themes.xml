@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.VibeTube" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/bg_amoled</item>
+        <item name="colorPrimary">@color/accent_red</item>
+        <item name="colorSurface">@color/surface_card</item>
+        <item name="android:statusBarColor">@color/bg_amoled</item>
+        <item name="android:navigationBarColor">@color/bg_amoled</item>
+    </style>
+
+    <style name="ThemeOverlay.VibeTube.BottomSheet" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:navigationBarColor">@color/surface_card</item>
+    </style>
+</resources>

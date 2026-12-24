@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist monochrome rounded rectangle outline + play triangle -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M32,36 L76,36 C82,36 86,40 86,46 L86,62 C86,68 82,72 76,72 L32,72 C26,72 22,68 22,62 L22,46 C22,40 26,36 32,36 Z"
+        android:strokeWidth="4.5"
+        android:strokeColor="#F4F4F5" />
+    <path
+        android:fillColor="#F4F4F5"
+        android:pathData="M47,45 L65,54 L47,63 Z" />
+</vector>

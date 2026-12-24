@@ -1,0 +1,1062 @@
+package com.vibecode.vibetube
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.Icon
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Rational
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.vibecode.vibetube.adblock.AdBlocker
+import com.vibecode.vibetube.adblock.VibeScripts
+import com.vibecode.vibetube.data.AppPreferences
+import com.vibecode.vibetube.databinding.ActivityMainBinding
+import com.vibecode.vibetube.databinding.BottomSheetSettingsBinding
+import com.vibecode.vibetube.service.MediaPlaybackService
+import com.vibecode.vibetube.ui.VibeWebView
+import kotlin.math.abs
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityMainBinding
+    private lateinit var prefs: AppPreferences
+
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var mainScriptHandler: ScriptHandler? = null
+    private var behindScriptHandler: ScriptHandler? = null
+
+    private var customFullscreenView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+
+    private var isMinimized: Boolean = false
+    private var behindLoaded: Boolean = false
+    private var currentMiniScale: Float = 0.533f
+
+    // Native 60-90fps interactive swipe-down-to-miniplayer drag state
+    private var canDragVideo: Boolean = false
+    private var isDraggingToMini: Boolean = false
+    private var dragStartRawX: Float = 0f
+    private var dragStartRawY: Float = 0f
+    private var dragProgress: Float = 0f
+
+    @Volatile private var isOnWatchRoute: Boolean = false
+    @Volatile private var hasActiveVideo: Boolean = false
+    @Volatile private var isVideoPlaying: Boolean = false
+    @Volatile private var currentVideoTitle: String = "VibeTube"
+    @Volatile private var currentChannelName: String = "YouTube"
+
+    private val hideOverlayFallback = Runnable { hideVideoLoadOverlay() }
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* optional */ }
+
+    private val mediaControlReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.getStringExtra(MediaPlaybackService.EXTRA_CONTROL_ACTION) ?: return
+            handleMediaControlAction(action)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.BLACK
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.BLACK
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+
+        prefs = AppPreferences(this)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        requestNotificationPermissionIfNeeded()
+        setupSwipeRefresh()
+        setupMainWebView()
+        setupBehindWebView()
+        installDocumentStartScripts()
+        setupMiniplayerControls()
+        setupBackNavigation()
+        registerMediaControlReceiver()
+
+        val initialUrl = extractYoutubeUrl(intent) ?: YOUTUBE_HOME_URL
+        binding.webView.loadUrl(initialUrl)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val incomingUrl = extractYoutubeUrl(intent) ?: return
+        if (isMinimized) expandFromMiniplayer()
+        showVideoLoadOverlay()
+        binding.webView.loadUrl(incomingUrl)
+    }
+
+    private fun extractYoutubeUrl(intent: Intent?): String? {
+        val data: Uri = intent?.data ?: return null
+        val host = data.host?.lowercase() ?: return null
+        return when {
+            host.contains("youtu.be") -> {
+                val id = data.lastPathSegment ?: return null
+                "https://m.youtube.com/watch?v=$id"
+            }
+            host.contains("youtube.com") -> {
+                data.toString()
+                    .replace("://www.youtube.com", "://m.youtube.com")
+                    .replace("://youtube.com", "://m.youtube.com")
+            }
+            else -> null
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    private fun setupSwipeRefresh() {
+        binding.swipeRefresh.setColorSchemeColors(Color.parseColor("#FF0033"))
+        binding.swipeRefresh.setProgressBackgroundColorSchemeColor(Color.parseColor("#18181B"))
+        binding.swipeRefresh.setOnRefreshListener { binding.webView.reload() }
+
+        binding.behindSwipeRefresh.setColorSchemeColors(Color.parseColor("#FF0033"))
+        binding.behindSwipeRefresh.setProgressBackgroundColorSchemeColor(Color.parseColor("#18181B"))
+        binding.behindSwipeRefresh.setOnRefreshListener { binding.behindWebView.reload() }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebView(wv: VibeWebView) {
+        wv.setBackgroundColor(Color.BLACK)
+        wv.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        wv.keepAliveInBackground = prefs.backgroundPlayEnabled
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        }
+
+        wv.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = false
+            displayZoomControls = false
+            setSupportZoom(false)
+            cacheMode = WebSettings.LOAD_DEFAULT
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            userAgentString = MOBILE_USER_AGENT
+        }
+
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(wv, true)
+        }
+
+        wv.addJavascriptInterface(VibeJsBridge(), "VibeBridge")
+    }
+
+    private fun setupMainWebView() {
+        val wv = binding.webView
+        configureWebView(wv)
+
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                if (prefs.adBlockEnabled && AdBlocker.isAdRequest(request?.url)) {
+                    prefs.incrementBlockedAds(1)
+                    return AdBlocker.emptyResponse()
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val uri = request?.url ?: return false
+                val host = uri.host?.lowercase() ?: return false
+                if (host.endsWith("youtube.com") || host.endsWith("youtu.be") ||
+                    host.endsWith("google.com") || host.endsWith("googleapis.com") || host.endsWith("gstatic.com")
+                ) {
+                    return false
+                }
+                return try {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                val onWatch = url != null && url.contains("/watch")
+                if (onWatch && !isMinimized && !isInPictureInPictureMode) {
+                    isOnWatchRoute = true
+                    applyWatchHeaderShift(true)
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                binding.swipeRefresh.isRefreshing = false
+                binding.progressBar.visibility = View.GONE
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                    view?.evaluateJavascript(VibeScripts.buildDocumentStartScript(prefs, isBehindBrowse = false), null)
+                }
+                // Silently pre-warm behind Home feed ONCE so swipe-down immediately reveals a live feed!
+                if (!behindLoaded) {
+                    uiHandler.postDelayed({ prewarmBehindFeedIfNeeded() }, 1200L)
+                }
+            }
+        }
+
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun getDefaultVideoPoster(): Bitmap {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+            }
+
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (newProgress in 1..99 && !isInPictureInPictureMode && !isMinimized) {
+                    binding.progressBar.visibility = View.VISIBLE
+                    binding.progressBar.progress = newProgress
+                } else {
+                    binding.progressBar.visibility = View.GONE
+                }
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (customFullscreenView != null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                customFullscreenView = view
+                customViewCallback = callback
+                binding.fullscreenContainer.visibility = View.VISIBLE
+                applyWatchHeaderShift(false)
+                binding.fullscreenContainer.addView(
+                    view,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                )
+                hideSystemBars()
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+
+            override fun onHideCustomView() {
+                exitCustomFullscreen()
+            }
+        }
+
+        wv.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            binding.swipeRefresh.isEnabled =
+                scrollY == 0 && !isOnWatchRoute && !isMinimized && !isInPictureInPictureMode
+        }
+    }
+
+    private fun setupBehindWebView() {
+        val wv = binding.behindWebView
+        configureWebView(wv)
+        wv.onPause() // Stay completely dormant until user minimizes a video!
+
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                if (prefs.adBlockEnabled && AdBlocker.isAdRequest(request?.url)) {
+                    prefs.incrementBlockedAds(1)
+                    return AdBlocker.emptyResponse()
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val uri = request?.url ?: return false
+                val urlStr = uri.toString()
+                if (urlStr.contains("/watch?v=")) {
+                    runOnUiThread { openVideoFromBehind(urlStr) }
+                    return true
+                }
+                return false
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                binding.behindSwipeRefresh.isRefreshing = false
+                // Pause dormant behind feed when not minimized so it uses 0% CPU on T606
+                if (!isMinimized && !isDraggingToMini) {
+                    binding.behindWebView.onPause()
+                }
+            }
+        }
+
+        wv.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            binding.behindSwipeRefresh.isEnabled = scrollY == 0 && isMinimized
+        }
+    }
+
+    private fun installDocumentStartScripts() {
+        mainScriptHandler?.remove()
+        mainScriptHandler = null
+        behindScriptHandler?.remove()
+        behindScriptHandler = null
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            val allowedOrigins = setOf(
+                "https://m.youtube.com",
+                "https://www.youtube.com",
+                "https://youtube.com"
+            )
+            mainScriptHandler = WebViewCompat.addDocumentStartJavaScript(
+                binding.webView,
+                VibeScripts.buildDocumentStartScript(prefs, isBehindBrowse = false),
+                allowedOrigins
+            )
+            behindScriptHandler = WebViewCompat.addDocumentStartJavaScript(
+                binding.behindWebView,
+                VibeScripts.buildDocumentStartScript(prefs, isBehindBrowse = true),
+                allowedOrigins
+            )
+        }
+    }
+
+    // =========================================================================
+    // SMOOTH VIDEO LOADING TRANSITION OVERLAY
+    // =========================================================================
+
+    private fun showVideoLoadOverlay() {
+        uiHandler.removeCallbacks(hideOverlayFallback)
+        binding.videoLoadOverlay.animate().cancel()
+        binding.videoLoadOverlay.alpha = 1f
+        binding.videoLoadOverlay.visibility = View.VISIBLE
+        uiHandler.postDelayed(hideOverlayFallback, 700L)
+    }
+
+    private fun hideVideoLoadOverlay() {
+        uiHandler.removeCallbacks(hideOverlayFallback)
+        if (binding.videoLoadOverlay.visibility != View.VISIBLE) return
+        binding.videoLoadOverlay.animate()
+            .alpha(0f)
+            .setDuration(200L)
+            .withEndAction { binding.videoLoadOverlay.visibility = View.GONE }
+            .start()
+    }
+
+    private fun prewarmBehindFeedIfNeeded() {
+        if (behindLoaded || isFinishing || isDestroyed) return
+        behindLoaded = true
+        binding.behindWebView.onResume()
+        binding.behindWebView.loadUrl(YOUTUBE_HOME_URL)
+    }
+
+    // =========================================================================
+    // NATIVE 60-90FPS INTERACTIVE SWIPE-DOWN DRAG (Matches official YouTube!)
+    // =========================================================================
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (isOnWatchRoute && !isMinimized && !isInPictureInPictureMode && customFullscreenView == null) {
+            val rootW = binding.rootContainer.width
+            val rootH = binding.rootContainer.height
+            if (rootW > 0 && rootH > 0) {
+                val videoH = (rootW * 9) / 16
+                val loc = IntArray(2)
+                binding.rootContainer.getLocationOnScreen(loc)
+                val localY = ev.rawY - loc[1]
+
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        // Start tracking only when touch begins inside the 16:9 video (excluding bottom 24dp scrubber)
+                        canDragVideo = localY >= dp(4) && localY <= (videoH - dp(24))
+                        isDraggingToMini = false
+                        dragStartRawX = ev.rawX
+                        dragStartRawY = ev.rawY
+                        dragProgress = 0f
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (canDragVideo) {
+                            val dx = ev.rawX - dragStartRawX
+                            val dy = ev.rawY - dragStartRawY
+                            if (!isDraggingToMini && dy > dp(18) && dy > abs(dx) * 1.25f) {
+                                beginInteractiveMinimizeDrag(videoH)
+                                // Cancel ongoing WebView touch so YouTube doesn't interpret drag as tap/scroll
+                                val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                                super.dispatchTouchEvent(cancel)
+                                cancel.recycle()
+                            }
+                            if (isDraggingToMini) {
+                                val maxDrag = (rootH * 0.52f).coerceAtLeast(dp(220).toFloat())
+                                dragProgress = ((dy - dp(18)) / maxDrag).coerceIn(0f, 1f)
+                                updateInteractiveDragFrame(rootW, rootH, videoH, dragProgress, dy)
+                                return true
+                            }
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        canDragVideo = false
+                        if (isDraggingToMini) {
+                            val dy = ev.rawY - dragStartRawY
+                            finishInteractiveMinimizeDrag(rootW, rootH, videoH, shouldMinimize = (dragProgress >= 0.20f || dy > dp(80)))
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun beginInteractiveMinimizeDrag(videoH: Int) {
+        isDraggingToMini = true
+        binding.swipeRefresh.isEnabled = false
+        binding.videoLoadOverlay.visibility = View.GONE
+
+        // Reveal pre-warmed synced Home feed underneath
+        if (!behindLoaded) prewarmBehindFeedIfNeeded()
+        binding.behindWebView.onResume()
+        binding.behindSwipeRefresh.alpha = 0.3f
+        binding.behindSwipeRefresh.visibility = View.VISIBLE
+
+        // CRITICAL: Lock swipeRefresh to full screen height BEFORE clipping mainCard to videoH!
+        // That way binding.webView NEVER resizes by even 1px -> zero video surface drop, zero pause!
+        val rootW = binding.rootContainer.width
+        val rootH = binding.rootContainer.height
+        val swLp = binding.swipeRefresh.layoutParams as FrameLayout.LayoutParams
+        swLp.width = rootW
+        swLp.height = rootH + dp(48)
+        swLp.topMargin = -dp(48)
+        binding.swipeRefresh.layoutParams = swLp
+
+        binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setMiniMode(true);", null)
+
+        val lp = FrameLayout.LayoutParams(rootW, videoH)
+        binding.mainCard.layoutParams = lp
+        binding.mainCard.pivotX = 0f
+        binding.mainCard.pivotY = 0f
+        binding.mainCard.radius = dp(14).toFloat()
+        binding.mainCard.cardElevation = dp(14).toFloat()
+    }
+
+    private fun updateInteractiveDragFrame(rootW: Int, rootH: Int, videoH: Int, p: Float, rawDy: Float) {
+        val miniW = dp(192).toFloat()
+        val endScale = (miniW / rootW.toFloat()).coerceIn(0.35f, 0.7f)
+        val miniH = videoH * endScale
+        val curScale = 1f - p * (1f - endScale)
+
+        val endX = rootW - miniW - dp(10)
+        val endY = rootH - miniH - dp(60)
+        val curX = endX * p
+        val fingerFollowY = (rawDy * 0.65f).coerceIn(0f, endY)
+        val curY = fingerFollowY * (1f - p) + endY * p
+
+        binding.mainCard.scaleX = curScale
+        binding.mainCard.scaleY = curScale
+        binding.mainCard.translationX = curX
+        binding.mainCard.translationY = curY
+        binding.mainCard.radius = (dp(14).toFloat() / curScale) * (0.4f + 0.6f * p)
+        binding.behindSwipeRefresh.alpha = 0.35f + 0.65f * p
+    }
+
+    private fun finishInteractiveMinimizeDrag(rootW: Int, rootH: Int, videoH: Int, shouldMinimize: Boolean) {
+        isDraggingToMini = false
+        val miniW = dp(192)
+        val endScale = (miniW.toFloat() / rootW.toFloat()).coerceIn(0.35f, 0.7f)
+        currentMiniScale = endScale
+        val miniH = videoH * endScale
+        val endX = (rootW - miniW - dp(10)).toFloat()
+        val endY = (rootH - miniH - dp(60)).toFloat()
+
+        if (shouldMinimize) {
+            binding.behindSwipeRefresh.animate().alpha(1f).setDuration(180L).start()
+            binding.mainCard.animate()
+                .scaleX(endScale)
+                .scaleY(endScale)
+                .translationX(endX)
+                .translationY(endY)
+                .setDuration(190L)
+                .setInterpolator(DecelerateInterpolator())
+                .withEndAction {
+                    commitMinimizedLayout(endScale, endX, endY)
+                }
+                .start()
+        } else {
+            // Spring back to full Watch screen seamlessly
+            binding.behindSwipeRefresh.animate().alpha(0f).setDuration(150L).start()
+            binding.mainCard.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .translationX(0f)
+                .translationY(0f)
+                .setDuration(170L)
+                .setInterpolator(DecelerateInterpolator())
+                .withEndAction {
+                    restoreExpandedFromCancelledDrag()
+                }
+                .start()
+        }
+    }
+
+    private fun restoreExpandedFromCancelledDrag() {
+        val swLp = binding.swipeRefresh.layoutParams as FrameLayout.LayoutParams
+        swLp.width = FrameLayout.LayoutParams.MATCH_PARENT
+        swLp.height = FrameLayout.LayoutParams.MATCH_PARENT
+        swLp.topMargin = if (isOnWatchRoute) -dp(48) else 0
+        binding.swipeRefresh.layoutParams = swLp
+
+        binding.mainCard.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        )
+        binding.mainCard.scaleX = 1f
+        binding.mainCard.scaleY = 1f
+        binding.mainCard.translationX = 0f
+        binding.mainCard.translationY = 0f
+        binding.mainCard.radius = 0f
+        binding.mainCard.cardElevation = 0f
+        binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setMiniMode(false);", null)
+        binding.behindWebView.onPause()
+        binding.behindSwipeRefresh.visibility = View.GONE
+    }
+
+    private fun commitMinimizedLayout(scale: Float, targetX: Float, targetY: Float) {
+        isMinimized = true
+        binding.behindSwipeRefresh.alpha = 1f
+        binding.behindSwipeRefresh.visibility = View.VISIBLE
+        binding.behindWebView.onResume()
+
+        // KEEP mainCard at full videoW x videoH and GPU-scaled!
+        // Zero WebView resize -> video keeps playing seamlessly with 100% crisp picture!
+        binding.mainCard.pivotX = 0f
+        binding.mainCard.pivotY = 0f
+        binding.mainCard.scaleX = scale
+        binding.mainCard.scaleY = scale
+        binding.mainCard.translationX = targetX
+        binding.mainCard.translationY = targetY
+        binding.mainCard.radius = dp(14).toFloat() / scale
+        binding.mainCard.cardElevation = dp(12).toFloat()
+
+        binding.miniplayerOverlay.alpha = 0f
+        binding.miniplayerOverlay.visibility = View.VISIBLE
+        binding.miniplayerOverlay.animate().alpha(1f).setDuration(140L).start()
+    }
+
+    // =========================================================================
+    // IN-APP FLOATING MINIPLAYER (Smooth bottom-right shrink, zero reload!)
+    // =========================================================================
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupMiniplayerControls() {
+        binding.btnMiniPlayPause.setOnClickListener {
+            binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.togglePlay();", null)
+        }
+        binding.btnMiniClose.setOnClickListener {
+            closeMiniplayer()
+        }
+
+        var downRawX = 0f
+        var downRawY = 0f
+        var startTransX = 0f
+        var startTransY = 0f
+        var isDragging = false
+        val slop = dp(10).toFloat()
+
+        binding.miniplayerOverlay.setOnTouchListener { _, event ->
+            if (!isMinimized) return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startTransX = binding.mainCard.translationX
+                    startTransY = binding.mainCard.translationY
+                    isDragging = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    if (!isDragging && (abs(dx) > slop || abs(dy) > slop)) isDragging = true
+                    if (isDragging) {
+                        val visW = binding.mainCard.width * currentMiniScale
+                        val visH = binding.mainCard.height * currentMiniScale
+                        val maxX = (binding.rootContainer.width - visW - dp(8)).coerceAtLeast(dp(8).toFloat())
+                        val maxY = (binding.rootContainer.height - visH - dp(56)).coerceAtLeast(dp(8).toFloat())
+                        binding.mainCard.translationX = (startTransX + dx).coerceIn(dp(8).toFloat(), maxX)
+                        binding.mainCard.translationY = (startTransY + dy).coerceIn(dp(8).toFloat(), maxY)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!isDragging) expandFromMiniplayer()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun minimizeToBottomRight() {
+        if (isMinimized || isDraggingToMini || !isOnWatchRoute) return
+        val rootW = binding.rootContainer.width
+        val rootH = binding.rootContainer.height
+        if (rootW <= 0 || rootH <= 0) return
+        val videoH = (rootW * 9) / 16
+        beginInteractiveMinimizeDrag(videoH)
+        finishInteractiveMinimizeDrag(rootW, rootH, videoH, shouldMinimize = true)
+    }
+
+    private fun expandFromMiniplayer() {
+        if (!isMinimized) return
+        isMinimized = false
+
+        binding.miniplayerOverlay.visibility = View.GONE
+        binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setMiniMode(false);", null)
+
+        val swLp = binding.swipeRefresh.layoutParams as FrameLayout.LayoutParams
+        swLp.width = FrameLayout.LayoutParams.MATCH_PARENT
+        swLp.height = FrameLayout.LayoutParams.MATCH_PARENT
+        swLp.topMargin = if (isOnWatchRoute) -dp(48) else 0
+        binding.swipeRefresh.layoutParams = swLp
+
+        binding.mainCard.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        )
+        binding.mainCard.scaleX = 1f
+        binding.mainCard.scaleY = 1f
+        binding.mainCard.translationX = 0f
+        binding.mainCard.translationY = 0f
+        binding.mainCard.radius = 0f
+        binding.mainCard.cardElevation = 0f
+
+        binding.behindWebView.onPause()
+        binding.behindSwipeRefresh.visibility = View.GONE
+        binding.swipeRefresh.isEnabled = !isOnWatchRoute && binding.webView.scrollY == 0
+    }
+
+    private fun closeMiniplayer() {
+        binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.pause();", null)
+        expandFromMiniplayer()
+        if (binding.webView.canGoBack()) {
+            binding.webView.goBack()
+        } else {
+            binding.webView.loadUrl(YOUTUBE_HOME_URL)
+        }
+    }
+
+    private fun openVideoFromBehind(url: String) {
+        showVideoLoadOverlay()
+        expandFromMiniplayer()
+        binding.webView.loadUrl(url)
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    /**
+     * Hides YouTube's 48px top header on watch pages by shifting the WebView up 48dp natively.
+     * YouTube's own layout stays untouched -> title, channel row, comments card and the
+     * description/comments panels all render exactly like the official app, flush under the video.
+     */
+    private fun applyWatchHeaderShift(shift: Boolean) {
+        val lp = binding.swipeRefresh.layoutParams as FrameLayout.LayoutParams
+        val target = if (shift) -dp(48) else 0
+        if (lp.topMargin != target) {
+            lp.topMargin = target
+            binding.swipeRefresh.layoutParams = lp
+        }
+    }
+
+    // =========================================================================
+    // FULLSCREEN & NAVIGATION
+    // =========================================================================
+
+    private fun exitCustomFullscreen() {
+        customFullscreenView?.let { binding.fullscreenContainer.removeView(it) }
+        customFullscreenView = null
+        binding.fullscreenContainer.visibility = View.GONE
+        customViewCallback?.onCustomViewHidden()
+        customViewCallback = null
+        if (!isInPictureInPictureMode) {
+            showSystemBars()
+            if (!isMinimized) applyWatchHeaderShift(isOnWatchRoute)
+        }
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+
+    private fun hideSystemBars() {
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun showSystemBars() {
+        WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun setupBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    customFullscreenView != null -> exitCustomFullscreen()
+                    isOnWatchRoute && !isMinimized -> minimizeToBottomRight()
+                    isMinimized && binding.behindWebView.canGoBack() -> binding.behindWebView.goBack()
+                    !isMinimized && binding.webView.canGoBack() -> binding.webView.goBack()
+                    hasActiveVideo && isVideoPlaying && prefs.autoPipEnabled -> enterFloatingWindow()
+                    else -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+            }
+        })
+    }
+
+    // =========================================================================
+    // ANDROID 14 SYSTEM PICTURE-IN-PICTURE (PiP)
+    // =========================================================================
+
+    private fun enterFloatingWindow() {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        if (!hasActiveVideo) return
+
+        binding.miniplayerOverlay.visibility = View.GONE
+        binding.behindSwipeRefresh.visibility = View.GONE
+        val swLp = binding.swipeRefresh.layoutParams as FrameLayout.LayoutParams
+        swLp.width = FrameLayout.LayoutParams.MATCH_PARENT
+        swLp.height = FrameLayout.LayoutParams.MATCH_PARENT
+        swLp.topMargin = 0
+        binding.swipeRefresh.layoutParams = swLp
+        binding.mainCard.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        )
+        binding.mainCard.scaleX = 1f
+        binding.mainCard.scaleY = 1f
+        binding.mainCard.translationX = 0f
+        binding.mainCard.translationY = 0f
+        binding.mainCard.radius = 0f
+        binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setPipMode(true);", null)
+        binding.swipeRefresh.isEnabled = false
+
+        try {
+            enterPictureInPictureMode(buildPipParams())
+        } catch (_: Exception) {
+            binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setPipMode(false);", null)
+            if (isMinimized) {
+                isMinimized = false
+                minimizeToBottomRight()
+            }
+        }
+    }
+
+    private fun buildPipParams(): PictureInPictureParams {
+        val actions = listOf(
+            createPipAction(R.drawable.ic_rewind_10, getString(R.string.action_rewind), MediaPlaybackService.ACTION_REWIND, 101),
+            createPipAction(
+                if (isVideoPlaying) R.drawable.ic_pause else R.drawable.ic_play,
+                if (isVideoPlaying) getString(R.string.action_pause) else getString(R.string.action_play),
+                MediaPlaybackService.ACTION_TOGGLE_PLAY,
+                102
+            ),
+            createPipAction(R.drawable.ic_forward_10, getString(R.string.action_forward), MediaPlaybackService.ACTION_FORWARD, 103)
+        )
+
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .setActions(actions)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(prefs.autoPipEnabled && hasActiveVideo && isVideoPlaying)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    private fun updatePipParamsIfSupported() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) {
+            try { setPictureInPictureParams(buildPipParams()) } catch (_: Exception) {}
+        }
+    }
+
+    private fun createPipAction(iconRes: Int, title: String, controlAction: String, reqCode: Int): RemoteAction {
+        val intent = Intent(MediaPlaybackService.BROADCAST_MEDIA_CONTROL).apply {
+            setPackage(packageName)
+            putExtra(MediaPlaybackService.EXTRA_CONTROL_ACTION, controlAction)
+        }
+        val pi = PendingIntent.getBroadcast(
+            this, reqCode, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return RemoteAction(Icon.createWithResource(this, iconRes), title, title, pi)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (prefs.autoPipEnabled && hasActiveVideo && isVideoPlaying && !isInPictureInPictureMode) {
+            enterFloatingWindow()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPiP: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPiP, newConfig)
+        if (isInPiP) {
+            binding.progressBar.visibility = View.GONE
+            binding.swipeRefresh.isEnabled = false
+            binding.miniplayerOverlay.visibility = View.GONE
+            binding.behindSwipeRefresh.visibility = View.GONE
+            val swLp = binding.swipeRefresh.layoutParams as FrameLayout.LayoutParams
+            swLp.width = FrameLayout.LayoutParams.MATCH_PARENT
+            swLp.height = FrameLayout.LayoutParams.MATCH_PARENT
+            swLp.topMargin = 0
+            binding.swipeRefresh.layoutParams = swLp
+            binding.mainCard.layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            binding.mainCard.scaleX = 1f
+            binding.mainCard.scaleY = 1f
+            binding.mainCard.translationX = 0f
+            binding.mainCard.translationY = 0f
+            binding.mainCard.radius = 0f
+            binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setPipMode(true);", null)
+        } else {
+            binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setPipMode(false);", null)
+            isMinimized = false
+            val swLp = binding.swipeRefresh.layoutParams as FrameLayout.LayoutParams
+            swLp.width = FrameLayout.LayoutParams.MATCH_PARENT
+            swLp.height = FrameLayout.LayoutParams.MATCH_PARENT
+            swLp.topMargin = if (isOnWatchRoute) -dp(48) else 0
+            binding.swipeRefresh.layoutParams = swLp
+            binding.swipeRefresh.isEnabled = binding.webView.scrollY == 0 && !isOnWatchRoute
+        }
+    }
+
+    // =========================================================================
+    // MEDIA CONTROLS & BACKGROUND SERVICE
+    // =========================================================================
+
+    private fun registerMediaControlReceiver() {
+        val filter = IntentFilter(MediaPlaybackService.BROADCAST_MEDIA_CONTROL)
+        ContextCompat.registerReceiver(this, mediaControlReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    private fun handleMediaControlAction(action: String) {
+        when (action) {
+            MediaPlaybackService.ACTION_PLAY -> binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.play();", null)
+            MediaPlaybackService.ACTION_PAUSE -> binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.pause();", null)
+            MediaPlaybackService.ACTION_TOGGLE_PLAY -> binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.togglePlay();", null)
+            MediaPlaybackService.ACTION_REWIND -> binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.seekBy(-10);", null)
+            MediaPlaybackService.ACTION_FORWARD -> binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.seekBy(10);", null)
+        }
+    }
+
+    private fun syncBackgroundService() {
+        if (!prefs.backgroundPlayEnabled) {
+            stopBackgroundService()
+            return
+        }
+        if (hasActiveVideo && isVideoPlaying) {
+            val intent = Intent(this, MediaPlaybackService::class.java).apply {
+                action = MediaPlaybackService.ACTION_UPDATE_STATE
+                putExtra(MediaPlaybackService.EXTRA_TITLE, currentVideoTitle)
+                putExtra(MediaPlaybackService.EXTRA_CHANNEL, currentChannelName)
+                putExtra(MediaPlaybackService.EXTRA_IS_PLAYING, true)
+            }
+            ContextCompat.startForegroundService(this, intent)
+        } else if (!hasActiveVideo) {
+            stopBackgroundService()
+        } else {
+            val intent = Intent(this, MediaPlaybackService::class.java).apply {
+                action = MediaPlaybackService.ACTION_UPDATE_STATE
+                putExtra(MediaPlaybackService.EXTRA_TITLE, currentVideoTitle)
+                putExtra(MediaPlaybackService.EXTRA_CHANNEL, currentChannelName)
+                putExtra(MediaPlaybackService.EXTRA_IS_PLAYING, false)
+            }
+            try { startService(intent) } catch (_: Exception) {}
+        }
+    }
+
+    private fun stopBackgroundService() {
+        val intent = Intent(this, MediaPlaybackService::class.java).apply {
+            action = MediaPlaybackService.ACTION_STOP
+        }
+        try { startService(intent) } catch (_: Exception) {}
+    }
+
+    // =========================================================================
+    // SETTINGS SHEET
+    // =========================================================================
+
+    private fun showSettingsSheet() {
+        val dialog = BottomSheetDialog(this, R.style.ThemeOverlay_VibeTube_BottomSheet)
+        val sheet = BottomSheetSettingsBinding.inflate(layoutInflater)
+        dialog.setContentView(sheet.root)
+
+        var needsReload = false
+        sheet.tvBlockedSummary.text = getString(R.string.settings_blocked_summary, prefs.blockedAdsCount)
+        sheet.switchAdBlock.isChecked = prefs.adBlockEnabled
+        sheet.switchT606Smooth.isChecked = prefs.t606SmoothMode
+        sheet.switchBgPlay.isChecked = prefs.backgroundPlayEnabled
+        sheet.switchAutoPip.isChecked = prefs.autoPipEnabled
+        sheet.switchSponsorBlock.isChecked = prefs.sponsorBlockEnabled
+        sheet.switchHideShorts.isChecked = prefs.hideShortsEnabled
+
+        sheet.switchAdBlock.setOnCheckedChangeListener { _, checked -> prefs.adBlockEnabled = checked; needsReload = true }
+        sheet.switchT606Smooth.setOnCheckedChangeListener { _, checked -> prefs.t606SmoothMode = checked; needsReload = true }
+        sheet.switchBgPlay.setOnCheckedChangeListener { _, checked ->
+            prefs.backgroundPlayEnabled = checked
+            binding.webView.keepAliveInBackground = checked
+            syncBackgroundService()
+            needsReload = true
+        }
+        sheet.switchAutoPip.setOnCheckedChangeListener { _, checked -> prefs.autoPipEnabled = checked; updatePipParamsIfSupported() }
+        sheet.switchSponsorBlock.setOnCheckedChangeListener { _, checked -> prefs.sponsorBlockEnabled = checked; needsReload = true }
+        sheet.switchHideShorts.setOnCheckedChangeListener { _, checked -> prefs.hideShortsEnabled = checked; needsReload = true }
+        sheet.btnClearCache.setOnClickListener {
+            binding.webView.clearCache(true)
+            binding.behindWebView.clearCache(true)
+            Toast.makeText(this, R.string.cache_cleared, Toast.LENGTH_SHORT).show()
+        }
+
+        dialog.setOnDismissListener {
+            if (needsReload) {
+                installDocumentStartScripts()
+                binding.webView.reload()
+                if (behindLoaded) binding.behindWebView.reload()
+            }
+        }
+        dialog.show()
+    }
+
+    // =========================================================================
+    // JS BRIDGE
+    // =========================================================================
+
+    inner class VibeJsBridge {
+        @JavascriptInterface
+        fun onAdBlocked(count: Int) {
+            if (count > 0) prefs.incrementBlockedAds(count.toLong())
+        }
+
+        @JavascriptInterface
+        fun onRouteChanged(onWatch: Boolean, justEnteredWatch: Boolean) {
+            isOnWatchRoute = onWatch
+            runOnUiThread {
+                binding.swipeRefresh.isEnabled =
+                    !onWatch && !isMinimized && binding.webView.scrollY == 0 && !isInPictureInPictureMode
+                if (onWatch) binding.swipeRefresh.isRefreshing = false
+                if (!isMinimized && !isInPictureInPictureMode) applyWatchHeaderShift(onWatch)
+                if (justEnteredWatch && !isMinimized) {
+                    showVideoLoadOverlay()
+                } else if (!onWatch) {
+                    hideVideoLoadOverlay()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun onVideoReady() {
+            runOnUiThread { hideVideoLoadOverlay() }
+        }
+
+        @JavascriptInterface
+        fun minimizeVideo() {
+            runOnUiThread { minimizeToBottomRight() }
+        }
+
+        @JavascriptInterface
+        fun openVideoFromBehind(url: String) {
+            if (url.isBlank()) return
+            runOnUiThread { this@MainActivity.openVideoFromBehind(url) }
+        }
+
+        @JavascriptInterface
+        fun openSettings() {
+            runOnUiThread { showSettingsSheet() }
+        }
+
+        @JavascriptInterface
+        fun onProgressUpdate(permille: Int) {
+            val clamped = permille.coerceIn(0, 1000)
+            runOnUiThread { binding.miniProgressBar.progress = clamped }
+        }
+
+        @JavascriptInterface
+        fun onVideoStateChanged(videoId: String, title: String, channel: String, playing: Boolean, hasVideo: Boolean) {
+            hasActiveVideo = hasVideo
+            isVideoPlaying = playing
+            if (title.isNotBlank()) currentVideoTitle = title
+            if (channel.isNotBlank()) currentChannelName = channel
+
+            runOnUiThread {
+                binding.btnMiniPlayPause.setImageResource(
+                    if (playing) R.drawable.ic_pause else R.drawable.ic_play
+                )
+                if (playing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                updatePipParamsIfSupported()
+                syncBackgroundService()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null)
+        try { unregisterReceiver(mediaControlReceiver) } catch (_: Exception) {}
+        stopBackgroundService()
+        binding.webView.destroy()
+        binding.behindWebView.destroy()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val YOUTUBE_HOME_URL = "https://m.youtube.com"
+        private const val MOBILE_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Z2458) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    }
+}

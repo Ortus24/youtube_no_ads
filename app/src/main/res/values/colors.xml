@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_amoled">#000000</color>
+    <color name="surface_card">#141417</color>
+    <color name="surface_elevated">#222226</color>
+    <color name="stroke_subtle">#2E2E34</color>
+    <color name="text_primary">#F4F4F5</color>
+    <color name="text_secondary">#9E9EA8</color>
+    <color name="accent_red">#FF0033</color>
+    <color name="accent_green">#D4D4D8</color>
+</resources>

@@ -1,0 +1,40 @@
+# Gradle & Kotlin caches
+.gradle/
+.kotlin/
+build/
+**/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Local configuration (SDK path, signing, etc.)
+local.properties
+*.jks
+*.keystore
+
+# Built Android packages & binaries
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.bin
+
+# IDE & Editor files
+.idea/
+*.iml
+.vscode/
+.cxx/
+.externalNativeBuild/
+captures/
+*.hprof
+
+# Logs & temporary files
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local reference media / preview scratch
+source/
+ui_preview.html

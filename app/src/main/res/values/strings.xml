@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VibeTube</string>
+
+    <string name="pip_not_supported">Thiết bị không hỗ trợ cửa sổ nổi</string>
+    <string name="pip_need_video">Hãy mở một video trước khi bật cửa sổ nổi</string>
+    <string name="pip_failed">Không thể mở cửa sổ nổi lúc này</string>
+
+    <string name="notification_channel_name">Phát nhạc nền VibeTube</string>
+    <string name="notification_channel_desc">Điều khiển video đang phát trong nền</string>
+
+    <string name="action_play">Phát</string>
+    <string name="action_pause">Tạm dừng</string>
+    <string name="action_rewind">Lùi 10 giây</string>
+    <string name="action_forward">Tua 10 giây</string>
+
+    <string name="settings_title">Cài đặt VibeTube v3.6</string>
+    <string name="settings_blocked_summary">Đã chặn %1$d quảng cáo · Đồng bộ 100%% tài khoản YouTube</string>
+
+    <string name="setting_adblock">Chặn quảng cáo YouTube</string>
+    <string name="setting_adblock_desc">Chặn quảng cáo đầu video, giữa video và bài tài trợ ở tầng mạng &amp; trang web</string>
+
+    <string name="setting_t606_smooth">Chế độ Mượt T606 (nubia V70)</string>
+    <string name="setting_t606_smooth_desc">Chặn giải mã phần mềm AV1, ưu tiên H.264/VP9 720p phần cứng &amp; tắt hiệu ứng nặng GPU</string>
+
+    <string name="setting_auto_pip">Tự động cửa sổ nổi (PiP)</string>
+    <string name="setting_auto_pip_desc">Tự thu nhỏ video thành cửa sổ nổi khi nhấn Home hoặc vuốt xuống từ video</string>
+
+    <string name="setting_bg_play">Phát trong nền &amp; tắt màn hình</string>
+    <string name="setting_bg_play_desc">Giữ âm thanh chạy liên tục khi khóa màn hình kèm thanh điều khiển thông báo</string>
+
+    <string name="setting_sponsorblock">Tự bỏ qua đoạn tài trợ (SponsorBlock)</string>
+    <string name="setting_sponsorblock_desc">Tự động tua qua các đoạn đọc quảng cáo tài trợ bên trong video</string>
+
+    <string name="setting_hide_shorts">Ẩn YouTube Shorts</string>
+
+    <string name="btn_clear_cache">Xóa bộ nhớ đệm cho nhẹ máy</string>
+    <string name="cache_cleared">Đã xóa bộ nhớ đệm!</string>
+</resources>
