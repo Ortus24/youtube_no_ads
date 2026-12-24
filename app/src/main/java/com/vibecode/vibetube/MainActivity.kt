@@ -4,6 +4,7 @@ import android.Manifest
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
@@ -23,6 +24,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.text.InputFilter
+import android.text.InputType
 import android.util.Rational
 import android.view.Gravity
 import android.view.MotionEvent
@@ -37,7 +41,10 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -51,11 +58,13 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.vibecode.vibetube.adblock.AdBlocker
 import com.vibecode.vibetube.adblock.VibeScripts
 import com.vibecode.vibetube.data.AppPreferences
 import com.vibecode.vibetube.databinding.ActivityMainBinding
 import com.vibecode.vibetube.databinding.BottomSheetSettingsBinding
+import com.vibecode.vibetube.databinding.BottomSheetSleepTimerBinding
 import com.vibecode.vibetube.service.MediaPlaybackService
 import com.vibecode.vibetube.ui.VibeWebView
 import kotlin.math.abs
@@ -101,6 +110,27 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var currentPositionMs: Long = 0L
     @Volatile private var currentDurationMs: Long = 0L
     @Volatile private var lastServiceSyncAt: Long = 0L
+
+    private enum class SleepTimerMode { OFF, END_OF_VIDEO, COUNTDOWN }
+
+    private var sleepTimerMode: SleepTimerMode = SleepTimerMode.OFF
+    private var sleepTimerPresetMinutes: Int = 0
+    private var sleepTimerEndElapsedMs: Long = 0L
+    private var activeSettingsBadge: TextView? = null
+    private var activeSleepStatusView: TextView? = null
+
+    private val sleepTimerTicker = object : Runnable {
+        override fun run() {
+            if (sleepTimerMode != SleepTimerMode.COUNTDOWN) return
+            val remainingMs = sleepTimerEndElapsedMs - SystemClock.elapsedRealtime()
+            if (remainingMs <= 0L) {
+                executeSleepShutdown()
+            } else {
+                syncSleepTimerUi()
+                uiHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
 
     private val hideOverlayFallback = Runnable { hideVideoLoadOverlay() }
     private val hideBehindOverlayFallback = Runnable { hideBehindLoadOverlay() }
@@ -304,6 +334,7 @@ class MainActivity : AppCompatActivity() {
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                     view?.evaluateJavascript(VibeScripts.buildDocumentStartScript(prefs, isBehindBrowse = false), null)
                 }
+                syncSleepTimerUi()
             }
         }
 
@@ -1454,13 +1485,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleMediaControlAction(action: String, seekPosMs: Long = -1L) {
         if (action == MediaPlaybackService.ACTION_CLOSE_APP) {
-            hasActiveVideo = false
-            isVideoPlaying = false
-            binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.pause();", null)
-            binding.webView.onPause()
-            prefs.flushBlockedAds()
-            stopBackgroundService()
-            finishAndRemoveTask()
+            executeSleepShutdown(showToast = false)
             return
         }
         binding.webView.onResume()
@@ -1520,6 +1545,246 @@ class MainActivity : AppCompatActivity() {
     }
 
     // =========================================================================
+    // SLEEP TIMER (OFF / END OF VIDEO / 15-30-45-60m / CUSTOM HOURS & MINUTES)
+    // =========================================================================
+
+    private fun buildSleepAlarmPendingIntent(): PendingIntent {
+        val intent = Intent(this, MediaPlaybackService::class.java).apply {
+            action = MediaPlaybackService.ACTION_CLOSE_APP
+        }
+        return PendingIntent.getService(
+            this,
+            909,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun cancelSleepAlarm() {
+        try {
+            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            am.cancel(buildSleepAlarmPendingIntent())
+        } catch (_: Exception) {}
+    }
+
+    private fun scheduleSleepAlarm(durationMs: Long) {
+        try {
+            val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val triggerAt = SystemClock.elapsedRealtime() + durationMs
+            val pi = buildSleepAlarmPendingIntent()
+            am.cancel(pi)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+            } else {
+                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun setSleepTimerOff(showToast: Boolean = true) {
+        sleepTimerMode = SleepTimerMode.OFF
+        sleepTimerPresetMinutes = 0
+        sleepTimerEndElapsedMs = 0L
+        uiHandler.removeCallbacks(sleepTimerTicker)
+        cancelSleepAlarm()
+        syncSleepTimerUi()
+        if (showToast) Toast.makeText(this, "Đã tắt hẹn giờ", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun setSleepTimerEndOfVideo() {
+        sleepTimerMode = SleepTimerMode.END_OF_VIDEO
+        sleepTimerPresetMinutes = 0
+        sleepTimerEndElapsedMs = 0L
+        uiHandler.removeCallbacks(sleepTimerTicker)
+        cancelSleepAlarm()
+        syncSleepTimerUi()
+        Toast.makeText(this, "Sẽ tự tắt khi video hiện tại kết thúc", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun setSleepTimerMinutes(minutes: Int, presetKey: Int) {
+        val safeMinutes = minutes.coerceIn(1, 24 * 60)
+        val durationMs = safeMinutes * 60_000L
+        sleepTimerMode = SleepTimerMode.COUNTDOWN
+        sleepTimerPresetMinutes = presetKey
+        sleepTimerEndElapsedMs = SystemClock.elapsedRealtime() + durationMs
+        uiHandler.removeCallbacks(sleepTimerTicker)
+        scheduleSleepAlarm(durationMs)
+        uiHandler.post(sleepTimerTicker)
+        syncSleepTimerUi()
+
+        val h = safeMinutes / 60
+        val m = safeMinutes % 60
+        val label = when {
+            h > 0 && m > 0 -> "$h giờ $m phút"
+            h > 0 -> "$h tiếng"
+            else -> "$m phút"
+        }
+        Toast.makeText(this, "Đã hẹn tự tắt sau $label", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun formatRemainingShort(ms: Long): String {
+        val totalSec = ((ms + 999L) / 1000L).coerceAtLeast(0L)
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return if (h > 0L) String.format("%d:%02d:%02d", h, m, s)
+        else String.format("%02d:%02d", m, s)
+    }
+
+    private fun currentSleepBadgeText(): String {
+        return when (sleepTimerMode) {
+            SleepTimerMode.OFF -> ""
+            SleepTimerMode.END_OF_VIDEO -> "Hết video"
+            SleepTimerMode.COUNTDOWN -> {
+                val rem = (sleepTimerEndElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                formatRemainingShort(rem)
+            }
+        }
+    }
+
+    private fun currentSleepStatusDetail(): String {
+        return when (sleepTimerMode) {
+            SleepTimerMode.OFF -> getString(R.string.sleep_timer_off)
+            SleepTimerMode.END_OF_VIDEO -> "Đang bật · Tắt khi video hiện tại kết thúc"
+            SleepTimerMode.COUNTDOWN -> {
+                val rem = (sleepTimerEndElapsedMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                "Đang đếm ngược · Tự tắt sau ${formatRemainingShort(rem)}"
+            }
+        }
+    }
+
+    private fun syncSleepTimerUi() {
+        val badge = currentSleepBadgeText()
+        activeSettingsBadge?.text = badge.ifEmpty { getString(R.string.sleep_opt_off) }
+        activeSleepStatusView?.text = currentSleepStatusDetail()
+
+        val endArmed = sleepTimerMode == SleepTimerMode.END_OF_VIDEO
+        val escapedBadge = badge.replace("'", "")
+        if (!isMiniDismissed) {
+            binding.webView.evaluateJavascript(
+                "window.__VIBE_CONTROLS__?.setSleepTimerState($endArmed, '$escapedBadge');",
+                null
+            )
+        }
+    }
+
+    private fun executeSleepShutdown(showToast: Boolean = true) {
+        sleepTimerMode = SleepTimerMode.OFF
+        sleepTimerPresetMinutes = 0
+        sleepTimerEndElapsedMs = 0L
+        uiHandler.removeCallbacks(sleepTimerTicker)
+        cancelSleepAlarm()
+
+        hasActiveVideo = false
+        isVideoPlaying = false
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        binding.webView.evaluateJavascript(
+            "window.__VIBE_CONTROLS__?.setSleepTimerState(false, '');window.__VIBE_CONTROLS__?.pause();",
+            null
+        )
+        binding.webView.onPause()
+        prefs.flushBlockedAds()
+        stopBackgroundService()
+        if (showToast) {
+            Toast.makeText(this, "Hết giờ hẹn — Đang tắt VibeTube", Toast.LENGTH_SHORT).show()
+        }
+        finishAndRemoveTask()
+    }
+
+    private fun showSleepTimerSheet() {
+        val dialog = BottomSheetDialog(this, R.style.ThemeOverlay_VibeTube_BottomSheet)
+        val sheet = BottomSheetSleepTimerBinding.inflate(layoutInflater)
+        dialog.setContentView(sheet.root)
+
+        activeSleepStatusView = sheet.tvSleepStatus
+        sheet.tvSleepStatus.text = currentSleepStatusDetail()
+
+        fun styleOpt(tv: TextView, baseText: String, selected: Boolean) {
+            tv.text = if (selected) "✓  $baseText" else baseText
+            tv.setTextColor(if (selected) Color.WHITE else Color.parseColor("#B4B4BC"))
+        }
+
+        styleOpt(sheet.optOff, getString(R.string.sleep_opt_off), sleepTimerMode == SleepTimerMode.OFF)
+        styleOpt(sheet.optEndOfVideo, getString(R.string.sleep_opt_end_of_video), sleepTimerMode == SleepTimerMode.END_OF_VIDEO)
+        styleOpt(sheet.opt15m, getString(R.string.sleep_opt_15m), sleepTimerMode == SleepTimerMode.COUNTDOWN && sleepTimerPresetMinutes == 15)
+        styleOpt(sheet.opt30m, getString(R.string.sleep_opt_30m), sleepTimerMode == SleepTimerMode.COUNTDOWN && sleepTimerPresetMinutes == 30)
+        styleOpt(sheet.opt45m, getString(R.string.sleep_opt_45m), sleepTimerMode == SleepTimerMode.COUNTDOWN && sleepTimerPresetMinutes == 45)
+        styleOpt(sheet.opt60m, getString(R.string.sleep_opt_60m), sleepTimerMode == SleepTimerMode.COUNTDOWN && sleepTimerPresetMinutes == 60)
+        styleOpt(sheet.optCustom, getString(R.string.sleep_opt_custom), sleepTimerMode == SleepTimerMode.COUNTDOWN && sleepTimerPresetMinutes == -1)
+
+        sheet.optOff.setOnClickListener { setSleepTimerOff(); dialog.dismiss() }
+        sheet.optEndOfVideo.setOnClickListener { setSleepTimerEndOfVideo(); dialog.dismiss() }
+        sheet.opt15m.setOnClickListener { setSleepTimerMinutes(15, 15); dialog.dismiss() }
+        sheet.opt30m.setOnClickListener { setSleepTimerMinutes(30, 30); dialog.dismiss() }
+        sheet.opt45m.setOnClickListener { setSleepTimerMinutes(45, 45); dialog.dismiss() }
+        sheet.opt60m.setOnClickListener { setSleepTimerMinutes(60, 60); dialog.dismiss() }
+        sheet.optCustom.setOnClickListener {
+            dialog.dismiss()
+            showCustomSleepTimerDialog()
+        }
+
+        dialog.setOnDismissListener {
+            if (activeSleepStatusView === sheet.tvSleepStatus) activeSleepStatusView = null
+        }
+        dialog.show()
+    }
+
+    private fun showCustomSleepTimerDialog() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(20), dp(16), dp(20), dp(8))
+        }
+
+        fun makeInput(hintText: String, defaultVal: String): EditText {
+            return EditText(this).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                filters = arrayOf(InputFilter.LengthFilter(3))
+                gravity = Gravity.CENTER
+                hint = hintText
+                setText(defaultVal)
+                setTextColor(Color.WHITE)
+                setHintTextColor(Color.parseColor("#71717A"))
+                textSize = 18f
+                layoutParams = LinearLayout.LayoutParams(dp(76), LinearLayout.LayoutParams.WRAP_CONTENT)
+            }
+        }
+
+        fun makeUnit(label: String): TextView {
+            return TextView(this).apply {
+                text = label
+                setTextColor(Color.parseColor("#D4D4D8"))
+                textSize = 14f
+                setPadding(dp(6), 0, dp(14), 0)
+            }
+        }
+
+        val etHours = makeInput("0", "0")
+        val etMinutes = makeInput("20", "20")
+
+        container.addView(etHours)
+        container.addView(makeUnit("giờ"))
+        container.addView(etMinutes)
+        container.addView(makeUnit("phút"))
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Hẹn giờ tùy chỉnh")
+            .setView(container)
+            .setNegativeButton("Hủy", null)
+            .setPositiveButton("Đặt hẹn giờ") { _, _ ->
+                val h = etHours.text.toString().toIntOrNull()?.coerceIn(0, 23) ?: 0
+                val m = etMinutes.text.toString().toIntOrNull()?.coerceIn(0, 599) ?: 0
+                val totalMin = h * 60 + m
+                if (totalMin <= 0) {
+                    Toast.makeText(this, "Vui lòng nhập ít nhất 1 phút", Toast.LENGTH_SHORT).show()
+                } else {
+                    setSleepTimerMinutes(totalMin, -1)
+                }
+            }
+            .show()
+    }
+
+    // =========================================================================
     // SETTINGS SHEET
     // =========================================================================
 
@@ -1530,6 +1795,11 @@ class MainActivity : AppCompatActivity() {
 
         var needsReload = false
         sheet.tvBlockedSummary.text = getString(R.string.settings_blocked_summary, prefs.blockedAdsCount)
+        activeSettingsBadge = sheet.tvSleepTimerBadge
+        sheet.tvSleepTimerBadge.text = currentSleepBadgeText().ifEmpty { getString(R.string.sleep_opt_off) }
+        sheet.rowSleepTimer.setOnClickListener {
+            showSleepTimerSheet()
+        }
         sheet.switchAdBlock.isChecked = prefs.adBlockEnabled
         sheet.switchT606Smooth.isChecked = prefs.t606SmoothMode
         sheet.switchBgPlay.isChecked = prefs.backgroundPlayEnabled
@@ -1555,6 +1825,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         dialog.setOnDismissListener {
+            if (activeSettingsBadge === sheet.tvSleepTimerBadge) activeSettingsBadge = null
             if (needsReload) {
                 installDocumentStartScripts()
                 if (!isMiniDismissed) binding.webView.reload()
@@ -1609,9 +1880,24 @@ class MainActivity : AppCompatActivity() {
         fun onVideoReady() {
             runOnUiThread {
                 hideVideoLoadOverlay()
+                syncSleepTimerUi()
                 // Lazy pre-warm behind feed ONLY after first real watch video is ready (saves ~40% startup RAM/CPU!)
                 if (isOnWatchRoute && !behindLoaded) {
                     uiHandler.postDelayed({ prewarmBehindFeedIfNeeded() }, 1500L)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openSleepTimer() {
+            runOnUiThread { showSleepTimerSheet() }
+        }
+
+        @JavascriptInterface
+        fun onVideoEnded() {
+            runOnUiThread {
+                if (sleepTimerMode == SleepTimerMode.END_OF_VIDEO) {
+                    executeSleepShutdown(showToast = true)
                 }
             }
         }
@@ -1694,6 +1980,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        cancelSleepAlarm()
         prefs.flushBlockedAds()
         uiHandler.removeCallbacksAndMessages(null)
         videoPulseAnim?.cancel()

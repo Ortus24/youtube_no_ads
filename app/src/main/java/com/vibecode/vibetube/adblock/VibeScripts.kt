@@ -676,7 +676,9 @@ object VibeScripts {
         background-color: #0f0f0f !important;
       }
       html.vibe-on-watch.vibe-panel-fullscreen #vibe-watch-collapse,
-      html.vibe-on-watch:has(ytm-engagement-panel-section-list-renderer.is-fullscreen) #vibe-watch-collapse {
+      html.vibe-on-watch:has(ytm-engagement-panel-section-list-renderer.is-fullscreen) #vibe-watch-collapse,
+      html.vibe-on-watch.vibe-panel-fullscreen #vibe-watch-timer,
+      html.vibe-on-watch:has(ytm-engagement-panel-section-list-renderer.is-fullscreen) #vibe-watch-timer {
         display: none !important;
       }
 
@@ -766,6 +768,54 @@ object VibeScripts {
         display: flex;
       }
 
+      /* Subtle Sleep Timer pill next to collapse chevron on watch screen */
+      #vibe-watch-timer {
+        position: fixed;
+        top: 56px;
+        left: 46px;
+        min-width: 32px;
+        height: 32px;
+        border-radius: 999px;
+        background: rgba(0, 0, 0, 0.34);
+        border: none;
+        color: #ffffff;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        z-index: 999990;
+        cursor: pointer;
+        padding: 0 7px;
+        box-sizing: border-box;
+        font-family: Roboto, sans-serif;
+        font-size: 11px;
+        font-weight: 700;
+      }
+      #vibe-watch-timer.active {
+        background: rgba(0, 0, 0, 0.62);
+        padding: 0 10px;
+      }
+      #vibe-watch-timer .vwt-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #ff0033;
+        display: none;
+        flex-shrink: 0;
+      }
+      #vibe-watch-timer.active .vwt-dot {
+        display: inline-block;
+      }
+      #vibe-watch-timer .vwt-lbl {
+        display: none;
+      }
+      #vibe-watch-timer.active .vwt-lbl {
+        display: inline;
+      }
+      html.vibe-on-watch:not(.vibe-pip-mode):not(.vibe-mini-mode) #vibe-watch-timer {
+        display: flex;
+      }
+
       /* Gesture feedback overlays */
       #vibe-seek-overlay {
         position: fixed;
@@ -805,7 +855,8 @@ object VibeScripts {
       html.vibe-mini-mode #player-control-overlay,
       html.vibe-mini-mode .ytm-player-controls-top,
       html.vibe-mini-mode .ytm-player-controls-bottom,
-      html.vibe-mini-mode #vibe-watch-collapse {
+      html.vibe-mini-mode #vibe-watch-collapse,
+      html.vibe-mini-mode #vibe-watch-timer {
         display: none !important;
         visibility: hidden !important;
       }
@@ -818,6 +869,7 @@ object VibeScripts {
       html.vibe-pip-mode .ytm-player-controls-top,
       html.vibe-pip-mode .ytm-player-controls-bottom,
       html.vibe-pip-mode #vibe-watch-collapse,
+      html.vibe-pip-mode #vibe-watch-timer,
       html.vibe-pip-mode panel-container,
       html.vibe-pip-mode bottom-sheet-container,
       html.vibe-pip-mode snackbar-container,
@@ -1523,6 +1575,30 @@ object VibeScripts {
         });
         document.body.appendChild(wb);
       }
+
+      if (!CFG.isBehindBrowse && document.body && !document.getElementById('vibe-watch-timer')) {
+        const wt = document.createElement('button');
+        wt.id = 'vibe-watch-timer';
+        wt.type = 'button';
+        wt.title = 'Hẹn giờ tắt ứng dụng';
+        const dot = document.createElement('span');
+        dot.className = 'vwt-dot';
+        const icon = makeSvgIcon(['M12 21a8 8 0 1 0 -8 -8 8 8 0 0 0 8 8z', 'M12 9v4l2.5 1.5', 'M9 2h6'], 16, 2.0);
+        const lbl = document.createElement('span');
+        lbl.className = 'vwt-lbl';
+        lbl.textContent = '';
+        wt.appendChild(dot);
+        wt.appendChild(icon);
+        wt.appendChild(lbl);
+        wt.addEventListener('click', (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          try {
+            if (window.VibeBridge && window.VibeBridge.openSleepTimer) window.VibeBridge.openSleepTimer();
+          } catch (_) {}
+        });
+        document.body.appendChild(wt);
+      }
     } catch (_) {}
   }
 
@@ -1594,7 +1670,7 @@ object VibeScripts {
 
       if (t.clientX < rect.left || t.clientX > rect.right ||
           t.clientY < rect.top || t.clientY > (rect.bottom - 24)) return;
-      if (e.target && e.target.closest && e.target.closest('#vibe-watch-collapse, button, a, input, [role="slider"]')) return;
+      if (e.target && e.target.closest && e.target.closest('#vibe-watch-collapse, #vibe-watch-timer, button, a, input, [role="slider"]')) return;
 
       touchStartX = t.clientX; touchStartY = t.clientY;
 
@@ -1730,6 +1806,8 @@ object VibeScripts {
   let pipResumeUntil = 0;
   let lastPlayingAt = 0;
   let hookedVideoEl = null;
+  let sleepEndOfVideoArmed = false;
+  let sleepEndedNotifiedVid = '';
 
   function getChannelName() {
     try {
@@ -1762,6 +1840,16 @@ object VibeScripts {
             video.play().catch(() => {});
           }
         }, 120);
+      }
+    }, { passive: true });
+    video.addEventListener('ended', () => {
+      if (sleepEndOfVideoArmed && isWatchRoute()) {
+        try { video.pause(); } catch (_) {}
+        const vid = getVideoId() || 'ended';
+        if (sleepEndedNotifiedVid !== vid) {
+          sleepEndedNotifiedVid = vid;
+          try { if (window.VibeBridge && window.VibeBridge.onVideoEnded) window.VibeBridge.onVideoEnded(); } catch (_) {}
+        }
       }
     }, { passive: true });
   }
@@ -1945,6 +2033,18 @@ object VibeScripts {
           }
         }
 
+        if (sleepEndOfVideoArmed && onWatch && isFinite(video.duration) && video.duration > 5) {
+          if (video.ended || (!video.paused && video.currentTime >= video.duration - 0.6)) {
+            userPaused = true;
+            try { video.pause(); } catch (_) {}
+            const endKey = vid || 'ended';
+            if (sleepEndedNotifiedVid !== endKey) {
+              sleepEndedNotifiedVid = endKey;
+              try { if (window.VibeBridge && window.VibeBridge.onVideoEnded) window.VibeBridge.onVideoEnded(); } catch (_) {}
+            }
+          }
+        }
+
         const isPlaying = !video.paused && !video.ended && video.readyState >= 2;
         if (isPlaying) lastPlayingAt = Date.now();
         const posMs = isFinite(video.currentTime) ? Math.max(0, Math.round(video.currentTime * 1000)) : 0;
@@ -2046,6 +2146,23 @@ object VibeScripts {
         }
       } catch (_) {}
       return false;
+    },
+    setSleepTimerState: (endOfVideo, badgeText) => {
+      sleepEndOfVideoArmed = !!endOfVideo;
+      if (!sleepEndOfVideoArmed) sleepEndedNotifiedVid = '';
+      try {
+        const wt = document.getElementById('vibe-watch-timer');
+        if (wt) {
+          const lbl = wt.querySelector('.vwt-lbl');
+          if (badgeText && typeof badgeText === 'string' && badgeText.length > 0) {
+            wt.classList.add('active');
+            if (lbl) lbl.textContent = badgeText;
+          } else {
+            wt.classList.remove('active');
+            if (lbl) lbl.textContent = '';
+          }
+        }
+      } catch (_) {}
     },
     setMiniMode: (on) => {
       setHtmlClass('vibe-mini-mode', !!on);
