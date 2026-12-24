@@ -5,15 +5,25 @@ build/
 **/build/
 !gradle/wrapper/gradle-wrapper.jar
 
-# Local configuration (SDK path, signing, etc.)
+# Local configuration, SDK paths, secrets & signing keys
 local.properties
+keystore.properties
+signing.properties
+google-services.json
+.env
+.env.*
 *.jks
 *.keystore
+*.p12
+*.pem
+*.key
 
 # Built Android packages & binaries
 *.apk
+*.apks
 *.aab
 *.ap_
+*.idsig
 *.dex
 *.class
 *.bin
