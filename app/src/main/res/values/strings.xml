@@ -14,9 +14,10 @@
     <string name="action_rewind">Lùi 10 giây</string>
     <string name="action_forward">Tua 10 giây</string>
     <string name="action_close">Đóng cửa sổ nhỏ</string>
+    <string name="action_stop_bg">Tắt ứng dụng chạy ngầm</string>
     <string name="live_chat_title">Trò chuyện trực tiếp</string>
 
-    <string name="settings_title">Cài đặt VibeTube v3.21</string>
+    <string name="settings_title">Cài đặt VibeTube v3.22</string>
     <string name="settings_blocked_summary">Đã chặn %1$d quảng cáo · Đồng bộ 100%% tài khoản YouTube</string>
 
     <string name="setting_adblock">Chặn quảng cáo YouTube</string>

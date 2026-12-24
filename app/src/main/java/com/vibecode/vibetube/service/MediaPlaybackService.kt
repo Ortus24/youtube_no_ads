@@ -71,6 +71,7 @@ class MediaPlaybackService : Service() {
                     when (action) {
                         ACTION_REWIND -> sendControlBroadcast(ACTION_REWIND)
                         ACTION_FORWARD -> sendControlBroadcast(ACTION_FORWARD)
+                        ACTION_CLOSE_APP -> closeBackgroundApp()
                     }
                 }
             })
@@ -84,6 +85,10 @@ class MediaPlaybackService : Service() {
                 isForegroundStarted = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_CLOSE_APP -> {
+                closeBackgroundApp()
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE_PLAY -> {
@@ -137,9 +142,9 @@ class MediaPlaybackService : Service() {
             .setState(state, positionMs, speed)
             .addCustomAction(
                 PlaybackStateCompat.CustomAction.Builder(
-                    ACTION_REWIND,
-                    getString(R.string.action_rewind),
-                    R.drawable.ic_rewind_10
+                    ACTION_CLOSE_APP,
+                    getString(R.string.action_stop_bg),
+                    R.drawable.ic_close
                 ).build()
             )
             .addCustomAction(
@@ -198,6 +203,7 @@ class MediaPlaybackService : Service() {
         val rewindPending = serviceActionPendingIntent(ACTION_REWIND, 1)
         val togglePending = serviceActionPendingIntent(ACTION_TOGGLE_PLAY, 2)
         val forwardPending = serviceActionPendingIntent(ACTION_FORWARD, 3)
+        val closePending = serviceActionPendingIntent(ACTION_CLOSE_APP, 4)
 
         val playPauseIcon = if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play
         val playPauseLabel = if (isPlaying) getString(R.string.action_pause) else getString(R.string.action_play)
@@ -207,18 +213,30 @@ class MediaPlaybackService : Service() {
             .setContentTitle(currentTitle)
             .setContentText(currentChannel)
             .setContentIntent(contentPending)
+            .setDeleteIntent(closePending)
             .setOngoing(isPlaying)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(R.drawable.ic_rewind_10, getString(R.string.action_rewind), rewindPending)
             .addAction(playPauseIcon, playPauseLabel, togglePending)
             .addAction(R.drawable.ic_forward_10, getString(R.string.action_forward), forwardPending)
+            .addAction(R.drawable.ic_close, getString(R.string.action_stop_bg), closePending)
             .setStyle(
                 MediaStyle()
                     .setMediaSession(mediaSession.sessionToken)
-                    .setShowActionsInCompactView(0, 1, 2)
+                    .setShowActionsInCompactView(0, 1, 3)
+                    .setShowCancelButton(true)
+                    .setCancelButtonIntent(closePending)
             )
             .build()
+    }
+
+    private fun closeBackgroundApp() {
+        sendControlBroadcast(ACTION_CLOSE_APP)
+        isForegroundStarted = false
+        mediaSession.isActive = false
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun serviceActionPendingIntent(action: String, reqCode: Int): PendingIntent {
@@ -284,6 +302,7 @@ class MediaPlaybackService : Service() {
 
         const val ACTION_UPDATE_STATE = "com.vibecode.vibetube.UPDATE_STATE"
         const val ACTION_STOP = "com.vibecode.vibetube.STOP"
+        const val ACTION_CLOSE_APP = "com.vibecode.vibetube.CLOSE_APP"
         const val ACTION_TOGGLE_PLAY = "com.vibecode.vibetube.TOGGLE_PLAY"
         const val ACTION_PLAY = "com.vibecode.vibetube.PLAY"
         const val ACTION_PAUSE = "com.vibecode.vibetube.PAUSE"

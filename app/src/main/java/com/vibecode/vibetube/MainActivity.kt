@@ -1453,6 +1453,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleMediaControlAction(action: String, seekPosMs: Long = -1L) {
+        if (action == MediaPlaybackService.ACTION_CLOSE_APP) {
+            hasActiveVideo = false
+            isVideoPlaying = false
+            binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.pause();", null)
+            binding.webView.onPause()
+            prefs.flushBlockedAds()
+            stopBackgroundService()
+            finishAndRemoveTask()
+            return
+        }
         binding.webView.onResume()
         binding.webView.resumeTimers()
         when (action) {
