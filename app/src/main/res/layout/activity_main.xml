@@ -20,6 +20,184 @@
             android:overScrollMode="never" />
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
+    <!-- Channel / Behind Feed Skeleton Overlay (shown briefly when opening a channel from watch screen) -->
+    <LinearLayout
+        android:id="@+id/behindLoadOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/bg_amoled"
+        android:clickable="false"
+        android:focusable="false"
+        android:orientation="vertical"
+        android:paddingTop="56dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/behindSkeletonContent"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:paddingHorizontal="16dp">
+
+            <!-- Channel header skeleton -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingVertical="10dp">
+
+                <View
+                    android:layout_width="64dp"
+                    android:layout_height="64dp"
+                    android:background="@drawable/bg_skeleton_pill" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="14dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <View
+                        android:layout_width="160dp"
+                        android:layout_height="18dp"
+                        android:background="@drawable/bg_skeleton_block" />
+
+                    <View
+                        android:layout_width="120dp"
+                        android:layout_height="12dp"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_skeleton_block" />
+
+                    <View
+                        android:layout_width="190dp"
+                        android:layout_height="11dp"
+                        android:layout_marginTop="6dp"
+                        android:background="@drawable/bg_skeleton_block" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="36dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_skeleton_pill" />
+
+            <!-- Video row skeletons -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:orientation="horizontal">
+
+                <View
+                    android:layout_width="156dp"
+                    android:layout_height="88dp"
+                    android:background="@drawable/bg_skeleton_block" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="14dp"
+                        android:background="@drawable/bg_skeleton_block" />
+
+                    <View
+                        android:layout_width="130dp"
+                        android:layout_height="14dp"
+                        android:layout_marginTop="7dp"
+                        android:background="@drawable/bg_skeleton_block" />
+
+                    <View
+                        android:layout_width="90dp"
+                        android:layout_height="11dp"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_skeleton_block" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:orientation="horizontal">
+
+                <View
+                    android:layout_width="156dp"
+                    android:layout_height="88dp"
+                    android:background="@drawable/bg_skeleton_block" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="14dp"
+                        android:background="@drawable/bg_skeleton_block" />
+
+                    <View
+                        android:layout_width="110dp"
+                        android:layout_height="14dp"
+                        android:layout_marginTop="7dp"
+                        android:background="@drawable/bg_skeleton_block" />
+
+                    <View
+                        android:layout_width="84dp"
+                        android:layout_height="11dp"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_skeleton_block" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:orientation="horizontal">
+
+                <View
+                    android:layout_width="156dp"
+                    android:layout_height="88dp"
+                    android:background="@drawable/bg_skeleton_block" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="14dp"
+                        android:background="@drawable/bg_skeleton_block" />
+
+                    <View
+                        android:layout_width="140dp"
+                        android:layout_height="14dp"
+                        android:layout_marginTop="7dp"
+                        android:background="@drawable/bg_skeleton_block" />
+
+                    <View
+                        android:layout_width="96dp"
+                        android:layout_height="11dp"
+                        android:layout_marginTop="10dp"
+                        android:background="@drawable/bg_skeleton_block" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
     <!-- LAYER 2: Main YouTube SPA Container (Full screen normally <-> Shrinks smoothly to bottom-right miniplayer!) -->
     <androidx.cardview.widget.CardView
         android:id="@+id/mainCard"
@@ -46,39 +224,230 @@
                     android:overScrollMode="never" />
             </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
-            <!-- Smooth Loading Transition Overlay when entering a video (eliminates jarring layout jump!) -->
+            <!-- Native Live Chat Sheet (Docked right under the 16:9 livestream video!) -->
+            <LinearLayout
+                android:id="@+id/liveChatPanel"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/bg_amoled"
+                android:clickable="true"
+                android:focusable="true"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:background="#0F0F12"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="6dp">
+
+                    <View
+                        android:layout_width="8dp"
+                        android:layout_height="8dp"
+                        android:background="@drawable/bg_live_dot" />
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="@string/live_chat_title"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <ImageButton
+                        android:id="@+id/btnLiveChatClose"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/action_close"
+                        android:padding="10dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_close"
+                        app:tint="@color/text_primary" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="#1F1F24" />
+
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:background="@color/bg_amoled">
+
+                    <WebView
+                        android:id="@+id/liveChatWebView"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:overScrollMode="never" />
+
+                    <ProgressBar
+                        android:id="@+id/liveChatSpinner"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp"
+                        android:layout_gravity="center"
+                        android:indeterminateTint="@color/text_primary"
+                        android:visibility="gone" />
+                </FrameLayout>
+            </LinearLayout>
+
+            <!-- YouTube-Native Watch Skeleton Overlay (eliminates frozen transition when opening a video!) -->
             <FrameLayout
                 android:id="@+id/videoLoadOverlay"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:background="#E6000000"
+                android:background="@color/bg_amoled"
                 android:clickable="false"
                 android:focusable="false"
                 android:visibility="gone">
 
                 <LinearLayout
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center"
-                    android:gravity="center"
+                    android:id="@+id/videoSkeletonContent"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
                     android:orientation="vertical">
 
-                    <ProgressBar
-                        android:layout_width="34dp"
-                        android:layout_height="34dp"
-                        android:indeterminateTint="@color/text_primary" />
+                    <!-- 16:9 Video Frame Skeleton -->
+                    <FrameLayout
+                        android:id="@+id/skeletonVideoBox"
+                        android:layout_width="match_parent"
+                        android:layout_height="204dp"
+                        android:background="#121215">
 
-                    <TextView
-                        android:layout_width="wrap_content"
+                        <ProgressBar
+                            android:layout_width="30dp"
+                            android:layout_height="30dp"
+                            android:layout_gravity="center"
+                            android:indeterminateTint="@color/text_primary" />
+                    </FrameLayout>
+
+                    <!-- Watch Title + Channel + Actions + Comments Skeleton -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:text="Đang mở video..."
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12.5sp" />
+                        android:orientation="vertical"
+                        android:paddingHorizontal="14dp"
+                        android:paddingTop="14dp">
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="18dp"
+                            android:background="@drawable/bg_skeleton_block" />
+
+                        <View
+                            android:layout_width="210dp"
+                            android:layout_height="18dp"
+                            android:layout_marginTop="7dp"
+                            android:background="@drawable/bg_skeleton_block" />
+
+                        <View
+                            android:layout_width="175dp"
+                            android:layout_height="12dp"
+                            android:layout_marginTop="10dp"
+                            android:background="@drawable/bg_skeleton_block" />
+
+                        <!-- Channel + Subscribe + Action buttons row -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="14dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <View
+                                android:layout_width="36dp"
+                                android:layout_height="36dp"
+                                android:background="@drawable/bg_skeleton_pill" />
+
+                            <View
+                                android:layout_width="86dp"
+                                android:layout_height="34dp"
+                                android:layout_marginStart="10dp"
+                                android:background="@drawable/bg_skeleton_pill" />
+
+                            <View
+                                android:layout_width="0dp"
+                                android:layout_height="1dp"
+                                android:layout_weight="1" />
+
+                            <View
+                                android:layout_width="36dp"
+                                android:layout_height="32dp"
+                                android:background="@drawable/bg_skeleton_pill" />
+
+                            <View
+                                android:layout_width="36dp"
+                                android:layout_height="32dp"
+                                android:layout_marginStart="8dp"
+                                android:background="@drawable/bg_skeleton_pill" />
+
+                            <View
+                                android:layout_width="36dp"
+                                android:layout_height="32dp"
+                                android:layout_marginStart="8dp"
+                                android:background="@drawable/bg_skeleton_pill" />
+                        </LinearLayout>
+
+                        <!-- Comments Card Skeleton -->
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="76dp"
+                            android:layout_marginTop="16dp"
+                            android:background="@drawable/bg_skeleton_block" />
+                    </LinearLayout>
+
+                    <!-- Related Video Skeleton -->
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="196dp"
+                        android:layout_marginTop="14dp"
+                        android:background="#151518" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="14dp"
+                        android:paddingTop="12dp">
+
+                        <View
+                            android:layout_width="36dp"
+                            android:layout_height="36dp"
+                            android:background="@drawable/bg_skeleton_pill" />
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="10dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <View
+                                android:layout_width="match_parent"
+                                android:layout_height="14dp"
+                                android:background="@drawable/bg_skeleton_block" />
+
+                            <View
+                                android:layout_width="150dp"
+                                android:layout_height="11dp"
+                                android:layout_marginTop="7dp"
+                                android:background="@drawable/bg_skeleton_block" />
+                        </LinearLayout>
+                    </LinearLayout>
                 </LinearLayout>
             </FrameLayout>
 
-            <!-- Minimized Floating Box Overlay (Scaled via GPU with mainCard -> crisp 32dp buttons!) -->
+            <!-- Minimized Floating Box Overlay (Scaled via GPU with mainCard -> crisp 36dp buttons!) -->
             <FrameLayout
                 android:id="@+id/miniplayerOverlay"
                 android:layout_width="match_parent"

@@ -1,6 +1,8 @@
 package com.vibecode.vibetube
 
 import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
@@ -73,6 +75,9 @@ class MainActivity : AppCompatActivity() {
     private var isMinimized: Boolean = false
     private var isMiniDismissed: Boolean = false
     private var behindLoaded: Boolean = false
+    private var liveChatInitialized: Boolean = false
+    private var isLiveChatOpen: Boolean = false
+    private var liveChatVideoId: String = ""
     private var currentMiniScale: Float = 0.533f
     private var normalRootW: Int = 0
     private var normalRootH: Int = 0
@@ -87,6 +92,9 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var isOnWatchRoute: Boolean = false
     @Volatile private var hasActiveVideo: Boolean = false
     @Volatile private var isVideoPlaying: Boolean = false
+    @Volatile private var isEngagementPanelOpen: Boolean = false
+    @Volatile private var isEngagementPanelFullscreen: Boolean = false
+    @Volatile private var currentVideoId: String = ""
     @Volatile private var currentVideoTitle: String = "VibeTube"
     @Volatile private var currentChannelName: String = "YouTube"
     @Volatile private var currentPositionMs: Long = 0L
@@ -95,6 +103,9 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var lastWatchDiag: String = ""
 
     private val hideOverlayFallback = Runnable { hideVideoLoadOverlay() }
+    private val hideBehindOverlayFallback = Runnable { hideBehindLoadOverlay() }
+    private var videoPulseAnim: ObjectAnimator? = null
+    private var behindPulseAnim: ObjectAnimator? = null
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* optional */ }
@@ -128,6 +139,7 @@ class MainActivity : AppCompatActivity() {
         setupSwipeRefresh()
         setupMainWebView()
         setupBehindWebView()
+        setupLiveChatControls()
         installDocumentStartScripts()
         setupMiniplayerControls()
         setupPipLayoutWatcher()
@@ -141,11 +153,35 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val incomingUrl = extractYoutubeUrl(intent) ?: return
+        val incomingVid = extractVideoId(incomingUrl)
+        val activeVid = currentVideoId.ifBlank { extractVideoId(binding.webView.url) ?: "" }
+        if (isMinimized && !isMiniDismissed && !incomingVid.isNullOrBlank() && incomingVid == activeVid) {
+            expandFromMiniplayer()
+            return
+        }
         if (isMinimized || isMiniDismissed) {
             restoreMainCardFullScreen(forWatch = incomingUrl.contains("/watch"))
         }
+        if (!incomingVid.isNullOrBlank()) currentVideoId = incomingVid
         showVideoLoadOverlay()
         binding.webView.loadUrl(incomingUrl)
+    }
+
+    private fun extractVideoId(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        return try {
+            val uri = Uri.parse(url)
+            val host = uri.host?.lowercase() ?: ""
+            val path = uri.path ?: ""
+            when {
+                host.contains("youtu.be") -> uri.lastPathSegment?.takeIf { it.isNotBlank() }
+                path.startsWith("/watch") -> uri.getQueryParameter("v")?.takeIf { it.isNotBlank() }
+                path.startsWith("/shorts/") -> path.removePrefix("/shorts/").substringBefore('/').takeIf { it.isNotBlank() }
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun extractYoutubeUrl(intent: Intent?): String? {
@@ -288,6 +324,7 @@ class MainActivity : AppCompatActivity() {
                     callback?.onCustomViewHidden()
                     return
                 }
+                closeLiveChat(unload = false)
                 customFullscreenView = view
                 customViewCallback = callback
                 binding.fullscreenContainer.visibility = View.VISIBLE
@@ -341,9 +378,18 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 binding.behindSwipeRefresh.isRefreshing = false
+                hideBehindLoadOverlay()
                 // Pause dormant behind feed when not visible so it uses 0% CPU on T606
                 if (!isMinimized && !isMiniDismissed && !isDraggingToMini) {
                     binding.behindWebView.onPause()
+                }
+            }
+        }
+
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (newProgress >= 75 && binding.behindLoadOverlay.visibility == View.VISIBLE) {
+                    hideBehindLoadOverlay()
                 }
             }
         }
@@ -379,15 +425,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     // =========================================================================
-    // SMOOTH VIDEO LOADING TRANSITION OVERLAY
+    // SMOOTH SKELETON LOADING OVERLAYS (GPU alpha pulse — zero lag on T606!)
     // =========================================================================
+
+    private fun startPulse(target: View, existing: ObjectAnimator?): ObjectAnimator {
+        existing?.cancel()
+        return ObjectAnimator.ofFloat(target, View.ALPHA, 1f, 0.45f).apply {
+            duration = 680L
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            start()
+        }
+    }
 
     private fun showVideoLoadOverlay() {
         uiHandler.removeCallbacks(hideOverlayFallback)
+        val w = if (normalRootW > 0) normalRootW else binding.rootContainer.width
+        if (w > 0) {
+            val lp = binding.skeletonVideoBox.layoutParams
+            val targetH = (w * 9) / 16
+            if (lp.height != targetH) {
+                lp.height = targetH
+                binding.skeletonVideoBox.layoutParams = lp
+            }
+        }
         binding.videoLoadOverlay.animate().cancel()
         binding.videoLoadOverlay.alpha = 1f
         binding.videoLoadOverlay.visibility = View.VISIBLE
-        uiHandler.postDelayed(hideOverlayFallback, 700L)
+        videoPulseAnim = startPulse(binding.videoSkeletonContent, videoPulseAnim)
+        uiHandler.postDelayed(hideOverlayFallback, 900L)
     }
 
     private fun hideVideoLoadOverlay() {
@@ -395,8 +461,37 @@ class MainActivity : AppCompatActivity() {
         if (binding.videoLoadOverlay.visibility != View.VISIBLE) return
         binding.videoLoadOverlay.animate()
             .alpha(0f)
-            .setDuration(200L)
-            .withEndAction { binding.videoLoadOverlay.visibility = View.GONE }
+            .setDuration(190L)
+            .withEndAction {
+                videoPulseAnim?.cancel()
+                videoPulseAnim = null
+                binding.videoSkeletonContent.alpha = 1f
+                binding.videoLoadOverlay.visibility = View.GONE
+            }
+            .start()
+    }
+
+    private fun showBehindLoadOverlay() {
+        uiHandler.removeCallbacks(hideBehindOverlayFallback)
+        binding.behindLoadOverlay.animate().cancel()
+        binding.behindLoadOverlay.alpha = 1f
+        binding.behindLoadOverlay.visibility = View.VISIBLE
+        behindPulseAnim = startPulse(binding.behindSkeletonContent, behindPulseAnim)
+        uiHandler.postDelayed(hideBehindOverlayFallback, 1300L)
+    }
+
+    private fun hideBehindLoadOverlay() {
+        uiHandler.removeCallbacks(hideBehindOverlayFallback)
+        if (binding.behindLoadOverlay.visibility != View.VISIBLE) return
+        binding.behindLoadOverlay.animate()
+            .alpha(0f)
+            .setDuration(180L)
+            .withEndAction {
+                behindPulseAnim?.cancel()
+                behindPulseAnim = null
+                binding.behindSkeletonContent.alpha = 1f
+                binding.behindLoadOverlay.visibility = View.GONE
+            }
             .start()
     }
 
@@ -408,11 +503,130 @@ class MainActivity : AppCompatActivity() {
     }
 
     // =========================================================================
+    // NATIVE LIVE CHAT SHEET (Lazy-initialized — 0 RAM/CPU on normal videos!)
+    // =========================================================================
+
+    private fun setupLiveChatControls() {
+        binding.btnLiveChatClose.setOnClickListener {
+            closeLiveChat(unload = false)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun ensureLiveChatWebViewReady() {
+        if (liveChatInitialized) return
+        liveChatInitialized = true
+        val wv = binding.liveChatWebView
+        wv.setBackgroundColor(Color.BLACK)
+        wv.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        wv.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            useWideViewPort = false
+            loadWithOverviewMode = false
+            builtInZoomControls = false
+            displayZoomControls = false
+            setSupportZoom(false)
+            cacheMode = WebSettings.LOAD_DEFAULT
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            userAgentString = MOBILE_USER_AGENT
+        }
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(wv, true)
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(
+                wv,
+                VibeScripts.buildLiveChatScript(),
+                setOf("https://www.youtube.com", "https://m.youtube.com", "https://youtube.com")
+            )
+        }
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                if (prefs.adBlockEnabled && AdBlocker.isAdRequest(request?.url)) {
+                    return AdBlocker.emptyResponse()
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val uri = request?.url ?: return false
+                val host = uri.host?.lowercase() ?: return false
+                if (host.endsWith("youtube.com") || host.endsWith("google.com") ||
+                    host.endsWith("googleapis.com") || host.endsWith("gstatic.com")
+                ) {
+                    return false
+                }
+                return try {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                view?.evaluateJavascript(VibeScripts.buildLiveChatScript(), null)
+                binding.liveChatSpinner.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun openLiveChat(videoId: String) {
+        if (videoId.isBlank() || isMinimized || isInPictureInPictureMode || customFullscreenView != null) return
+        ensureLiveChatWebViewReady()
+
+        val rootW = if (normalRootW > 0) normalRootW else binding.rootContainer.width
+        val videoH = if (rootW > 0) (rootW * 9) / 16 else dp(204)
+        val lp = binding.liveChatPanel.layoutParams as FrameLayout.LayoutParams
+        if (lp.topMargin != videoH) {
+            lp.topMargin = videoH
+            binding.liveChatPanel.layoutParams = lp
+        }
+
+        isLiveChatOpen = true
+        binding.liveChatWebView.onResume()
+        if (liveChatVideoId != videoId) {
+            liveChatVideoId = videoId
+            binding.liveChatSpinner.visibility = View.VISIBLE
+            binding.liveChatWebView.loadUrl(
+                "https://www.youtube.com/live_chat?v=$videoId&is_popout=1&dark_theme=1"
+            )
+        } else {
+            binding.liveChatSpinner.visibility = View.GONE
+        }
+
+        binding.liveChatPanel.animate().cancel()
+        binding.liveChatPanel.alpha = 0f
+        binding.liveChatPanel.visibility = View.VISIBLE
+        binding.liveChatPanel.animate().alpha(1f).setDuration(150L).start()
+    }
+
+    private fun closeLiveChat(unload: Boolean) {
+        if (!isLiveChatOpen && !unload) return
+        isLiveChatOpen = false
+        binding.liveChatPanel.animate().cancel()
+        binding.liveChatPanel.visibility = View.GONE
+        binding.liveChatSpinner.visibility = View.GONE
+        if (liveChatInitialized) {
+            if (unload) {
+                liveChatVideoId = ""
+                binding.liveChatWebView.loadUrl("about:blank")
+            }
+            binding.liveChatWebView.onPause()
+        }
+    }
+
+    // =========================================================================
     // NATIVE 60-90FPS INTERACTIVE SWIPE-DOWN DRAG (Matches official YouTube!)
     // =========================================================================
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (isOnWatchRoute && !isMinimized && !isInPictureInPictureMode && customFullscreenView == null) {
+        if (isOnWatchRoute && !isMinimized && !isInPictureInPictureMode &&
+            customFullscreenView == null && !isEngagementPanelFullscreen
+        ) {
             val rootW = binding.rootContainer.width
             val rootH = binding.rootContainer.height
             if (rootW > 0 && rootH > 0) {
@@ -465,6 +679,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun beginInteractiveMinimizeDrag(videoH: Int) {
         isDraggingToMini = true
+        closeLiveChat(unload = false)
         binding.swipeRefresh.isEnabled = false
         binding.videoLoadOverlay.visibility = View.GONE
 
@@ -554,6 +769,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun restoreExpandedFromCancelledDrag() {
+        isDraggingToMini = false
         val swLp = binding.swipeRefresh.layoutParams as FrameLayout.LayoutParams
         swLp.width = FrameLayout.LayoutParams.MATCH_PARENT
         swLp.height = FrameLayout.LayoutParams.MATCH_PARENT
@@ -570,12 +786,14 @@ class MainActivity : AppCompatActivity() {
         binding.mainCard.translationY = 0f
         binding.mainCard.radius = 0f
         binding.mainCard.cardElevation = 0f
-        binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setMiniMode(false);", null)
+        syncWebViewDisplayModes()
         binding.behindWebView.onPause()
+        hideBehindLoadOverlay()
         binding.behindSwipeRefresh.visibility = View.GONE
     }
 
     private fun commitMinimizedLayout(scale: Float, targetX: Float, targetY: Float) {
+        if (isInPictureInPictureMode || isMiniDismissed) return
         isMinimized = true
         binding.behindSwipeRefresh.alpha = 1f
         binding.behindSwipeRefresh.visibility = View.VISIBLE
@@ -595,6 +813,8 @@ class MainActivity : AppCompatActivity() {
         binding.miniplayerOverlay.alpha = 0f
         binding.miniplayerOverlay.visibility = View.VISIBLE
         binding.miniplayerOverlay.animate().alpha(1f).setDuration(140L).start()
+        syncWebViewDisplayModes()
+        updatePipParamsIfSupported()
     }
 
     // =========================================================================
@@ -664,12 +884,16 @@ class MainActivity : AppCompatActivity() {
     private fun restoreMainCardFullScreen(forWatch: Boolean) {
         isMinimized = false
         isMiniDismissed = false
+        isDraggingToMini = false
+        canDragVideo = false
 
         binding.mainCard.animate().cancel()
+        binding.miniplayerOverlay.animate().cancel()
+        binding.behindSwipeRefresh.animate().cancel()
         binding.miniplayerOverlay.visibility = View.GONE
         binding.webView.onResume()
         binding.webView.resumeTimers()
-        binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setMiniMode(false);", null)
+        syncWebViewDisplayModes(inPipOverride = false)
 
         val swLp = binding.swipeRefresh.layoutParams as FrameLayout.LayoutParams
         swLp.width = FrameLayout.LayoutParams.MATCH_PARENT
@@ -691,13 +915,31 @@ class MainActivity : AppCompatActivity() {
         binding.mainCard.visibility = View.VISIBLE
 
         binding.behindWebView.onPause()
+        hideBehindLoadOverlay()
         binding.behindSwipeRefresh.visibility = View.GONE
         binding.swipeRefresh.isEnabled = !forWatch && binding.webView.scrollY == 0
+        updatePipParamsIfSupported()
     }
 
     private fun expandFromMiniplayer() {
-        if (!isMinimized) return
-        restoreMainCardFullScreen(forWatch = isOnWatchRoute)
+        if (!isMinimized || isMiniDismissed) return
+        isMinimized = false
+        binding.miniplayerOverlay.animate().cancel()
+        binding.miniplayerOverlay.visibility = View.GONE
+        binding.behindSwipeRefresh.animate().alpha(0f).setDuration(150L).start()
+        binding.mainCard.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .translationX(0f)
+            .translationY(0f)
+            .setDuration(170L)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                if (!isInPictureInPictureMode && !isMiniDismissed) {
+                    restoreMainCardFullScreen(forWatch = isOnWatchRoute)
+                }
+            }
+            .start()
     }
 
     private fun closeMiniplayer() {
@@ -707,6 +949,10 @@ class MainActivity : AppCompatActivity() {
         isOnWatchRoute = false
         hasActiveVideo = false
         isVideoPlaying = false
+        isEngagementPanelOpen = false
+        isEngagementPanelFullscreen = false
+        currentVideoId = ""
+        closeLiveChat(unload = true)
 
         binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.pause();", null)
         binding.miniplayerOverlay.visibility = View.GONE
@@ -738,10 +984,41 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openVideoFromBehind(url: String) {
+        val incomingVid = extractVideoId(url)
+        val activeVid = currentVideoId.ifBlank { extractVideoId(binding.webView.url) ?: "" }
+        if (isMinimized && !isMiniDismissed && !incomingVid.isNullOrBlank() && incomingVid == activeVid) {
+            // Same video already active in miniplayer -> expand smoothly at current timestamp with ZERO reload!
+            expandFromMiniplayer()
+            return
+        }
         isOnWatchRoute = url.contains("/watch")
+        isEngagementPanelOpen = false
+        isEngagementPanelFullscreen = false
+        closeLiveChat(unload = true)
+        if (!incomingVid.isNullOrBlank()) currentVideoId = incomingVid
         restoreMainCardFullScreen(forWatch = isOnWatchRoute)
         showVideoLoadOverlay()
         binding.webView.loadUrl(url)
+    }
+
+    private fun openChannelAndMinimize(url: String) {
+        if (url.isBlank()) return
+        val cleanUrl = url
+            .replace("://www.youtube.com", "://m.youtube.com")
+            .replace("://youtube.com", "://m.youtube.com")
+
+        behindLoaded = true
+        binding.behindWebView.onResume()
+        showBehindLoadOverlay()
+        binding.behindWebView.loadUrl(cleanUrl)
+
+        if (!isMinimized && isOnWatchRoute) {
+            minimizeToBottomRight()
+        } else {
+            binding.behindSwipeRefresh.alpha = 1f
+            binding.behindSwipeRefresh.visibility = View.VISIBLE
+            binding.behindSwipeRefresh.isEnabled = binding.behindWebView.scrollY == 0
+        }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -788,14 +1065,90 @@ class MainActivity : AppCompatActivity() {
         WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
     }
 
+    private fun extractChannelKey(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        val uri = try { Uri.parse(url) } catch (_: Exception) { return null }
+        val p = (uri.path ?: return null).trimEnd('/')
+        return when {
+            p.startsWith("/@") -> "/" + p.substring(1).substringBefore('/')
+            p.startsWith("/channel/") -> "/channel/" + p.removePrefix("/channel/").substringBefore('/')
+            p.startsWith("/c/") -> "/c/" + p.removePrefix("/c/").substringBefore('/')
+            p.startsWith("/user/") -> "/user/" + p.removePrefix("/user/").substringBefore('/')
+            else -> null
+        }
+    }
+
+    private fun navigateBackFromHeader(isBehind: Boolean, isChannel: Boolean) {
+        val wv = if (isBehind) binding.behindWebView else binding.webView
+        val history = wv.copyBackForwardList()
+        val curIdx = history.currentIndex
+        val curItem = if (curIdx >= 0) history.getItemAtIndex(curIdx) else null
+        val curUrl = wv.url ?: curItem?.url
+        val curTitle = curItem?.title ?: ""
+        val curChannelKey = if (isChannel) extractChannelKey(curUrl) else null
+
+        if (curIdx > 0) {
+            var targetIdx = -1
+            for (i in (curIdx - 1) downTo 0) {
+                val item = history.getItemAtIndex(i) ?: continue
+                val itemUrl = item.url ?: continue
+                if (itemUrl == "about:blank") continue
+                if (isChannel) {
+                    val itemChKey = extractChannelKey(itemUrl)
+                    if (itemChKey != null) {
+                        if (itemChKey == curChannelKey) continue
+                        val sameTitle = curTitle.isNotBlank() && item.title == curTitle
+                        val isRedirectHop = curChannelKey != null &&
+                            curChannelKey.startsWith("/@") &&
+                            itemChKey.startsWith("/channel/") &&
+                            (sameTitle || i == curIdx - 1)
+                        if (isRedirectHop) continue
+                    }
+                }
+                targetIdx = i
+                break
+            }
+            if (targetIdx >= 0) {
+                val steps = targetIdx - curIdx
+                if (wv.canGoBackOrForward(steps)) {
+                    wv.goBackOrForward(steps)
+                    return
+                }
+            }
+        }
+
+        if (isBehind) {
+            showBehindLoadOverlay()
+            binding.behindWebView.loadUrl(YOUTUBE_HOME_URL)
+        } else {
+            binding.webView.loadUrl(YOUTUBE_HOME_URL)
+        }
+    }
+
     private fun setupBackNavigation() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
                     customFullscreenView != null -> exitCustomFullscreen()
+                    isLiveChatOpen -> closeLiveChat(unload = false)
+                    isOnWatchRoute && !isMinimized && !isMiniDismissed && isEngagementPanelOpen -> {
+                        binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.closeEngagementPanel();", null)
+                    }
                     isOnWatchRoute && !isMinimized && !isMiniDismissed -> minimizeToBottomRight()
-                    (isMinimized || isMiniDismissed) && binding.behindWebView.canGoBack() -> binding.behindWebView.goBack()
-                    !isMinimized && !isMiniDismissed && binding.webView.canGoBack() -> binding.webView.goBack()
+                    (isMinimized || isMiniDismissed) && binding.behindWebView.canGoBack() -> {
+                        if (extractChannelKey(binding.behindWebView.url) != null) {
+                            navigateBackFromHeader(isBehind = true, isChannel = true)
+                        } else {
+                            binding.behindWebView.goBack()
+                        }
+                    }
+                    !isMinimized && !isMiniDismissed && binding.webView.canGoBack() -> {
+                        if (extractChannelKey(binding.webView.url) != null) {
+                            navigateBackFromHeader(isBehind = false, isChannel = true)
+                        } else {
+                            binding.webView.goBack()
+                        }
+                    }
                     hasActiveVideo && isVideoPlaying && prefs.autoPipEnabled -> enterFloatingWindow()
                     else -> {
                         isEnabled = false
@@ -820,14 +1173,25 @@ class MainActivity : AppCompatActivity() {
                     applyPipScaleLayout(w, h)
                 }
             } else if (w >= dp(280) && h >= dp(400)) {
-                val changed = (normalRootW != w || normalRootH != h)
+                val widthChanged = normalRootW != w
+                val changed = widthChanged || normalRootH < h
                 normalRootW = w
-                normalRootH = h
+                if (widthChanged || h > normalRootH) normalRootH = h
                 if (changed && hasActiveVideo) {
                     updatePipParamsIfSupported()
                 }
             }
         }
+    }
+
+    private fun syncWebViewDisplayModes(inPipOverride: Boolean? = null) {
+        if (isMiniDismissed) return
+        val inPip = inPipOverride ?: isInPictureInPictureMode
+        val inMini = !inPip && (isMinimized || isDraggingToMini)
+        binding.webView.evaluateJavascript(
+            "window.__VIBE_CONTROLS__?.setPipMode($inPip);window.__VIBE_CONTROLS__?.setMiniMode($inMini);",
+            null
+        )
     }
 
     private fun applyPipScaleLayout(pipW: Int = binding.rootContainer.width, pipH: Int = binding.rootContainer.height) {
@@ -838,9 +1202,16 @@ class MainActivity : AppCompatActivity() {
 
         val videoH = ((fullW * 9) / 16).coerceAtLeast(1)
 
+        isDraggingToMini = false
+        canDragVideo = false
+        binding.mainCard.animate().cancel()
+        binding.miniplayerOverlay.animate().cancel()
+        binding.behindSwipeRefresh.animate().cancel()
+
         binding.progressBar.visibility = View.GONE
         binding.videoLoadOverlay.visibility = View.GONE
         binding.miniplayerOverlay.visibility = View.GONE
+        closeLiveChat(unload = false)
         binding.behindSwipeRefresh.visibility = View.GONE
         binding.behindWebView.onPause()
         binding.swipeRefresh.isEnabled = false
@@ -861,6 +1232,8 @@ class MainActivity : AppCompatActivity() {
         if (cardLp.width != fullW || cardLp.height != videoH) {
             binding.mainCard.layoutParams = FrameLayout.LayoutParams(fullW, videoH)
         }
+        binding.mainCard.visibility = View.VISIBLE
+        binding.mainCard.alpha = 1f
         binding.mainCard.pivotX = 0f
         binding.mainCard.pivotY = 0f
         binding.mainCard.scaleX = pipW.toFloat() / fullW.toFloat()
@@ -873,7 +1246,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun restoreLayoutAfterPip() {
         isMinimized = false
+        isDraggingToMini = false
+        isMiniDismissed = false
+        canDragVideo = false
+
+        binding.mainCard.animate().cancel()
+        binding.miniplayerOverlay.animate().cancel()
+        binding.behindSwipeRefresh.animate().cancel()
         binding.miniplayerOverlay.visibility = View.GONE
+        binding.videoLoadOverlay.visibility = View.GONE
         binding.behindSwipeRefresh.visibility = View.GONE
         binding.behindWebView.onPause()
 
@@ -887,6 +1268,8 @@ class MainActivity : AppCompatActivity() {
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         )
+        binding.mainCard.visibility = View.VISIBLE
+        binding.mainCard.alpha = 1f
         binding.mainCard.scaleX = 1f
         binding.mainCard.scaleY = 1f
         binding.mainCard.translationX = 0f
@@ -894,6 +1277,11 @@ class MainActivity : AppCompatActivity() {
         binding.mainCard.radius = 0f
         binding.mainCard.cardElevation = 0f
         binding.swipeRefresh.isEnabled = binding.webView.scrollY == 0 && !isOnWatchRoute
+
+        binding.webView.onResume()
+        binding.webView.resumeTimers()
+        syncWebViewDisplayModes(inPipOverride = false)
+        updatePipParamsIfSupported()
     }
 
     private fun enterFloatingWindow() {
@@ -975,6 +1363,10 @@ class MainActivity : AppCompatActivity() {
         if (!isMiniDismissed) {
             binding.webView.onResume()
             binding.webView.resumeTimers()
+            syncWebViewDisplayModes()
+            uiHandler.postDelayed({
+                if (!isFinishing && !isDestroyed) syncWebViewDisplayModes()
+            }, 220L)
         }
         if (isMinimized || isMiniDismissed) {
             binding.behindWebView.onResume()
@@ -1003,12 +1395,16 @@ class MainActivity : AppCompatActivity() {
             binding.webView.resumeTimers()
             applyPipScaleLayout()
             binding.rootContainer.post { if (isInPictureInPictureMode) applyPipScaleLayout() }
-            binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setPipMode(true);", null)
+            syncWebViewDisplayModes(inPipOverride = true)
             updatePipParamsIfSupported()
             syncBackgroundService(force = true)
         } else {
-            binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setPipMode(false);", null)
             restoreLayoutAfterPip()
+            uiHandler.postDelayed({
+                if (!isFinishing && !isDestroyed && !isInPictureInPictureMode) {
+                    syncWebViewDisplayModes(inPipOverride = false)
+                }
+            }, 250L)
             val dismissedToBackground = !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
             if (dismissedToBackground && !prefs.backgroundPlayEnabled) {
                 binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.pause();", null)
@@ -1147,8 +1543,22 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun onEngagementPanelState(open: Boolean, fullscreen: Boolean) {
+            isEngagementPanelOpen = open
+            isEngagementPanelFullscreen = fullscreen
+            if (fullscreen) {
+                canDragVideo = false
+            }
+        }
+
+        @JavascriptInterface
         fun onRouteChanged(onWatch: Boolean, justEnteredWatch: Boolean) {
             isOnWatchRoute = onWatch
+            if (!onWatch || justEnteredWatch) {
+                isEngagementPanelOpen = false
+                isEngagementPanelFullscreen = false
+                runOnUiThread { closeLiveChat(unload = true) }
+            }
             runOnUiThread {
                 binding.swipeRefresh.isEnabled =
                     !onWatch && !isMinimized && binding.webView.scrollY == 0 && !isInPictureInPictureMode
@@ -1176,6 +1586,23 @@ class MainActivity : AppCompatActivity() {
         fun openVideoFromBehind(url: String) {
             if (url.isBlank()) return
             runOnUiThread { this@MainActivity.openVideoFromBehind(url) }
+        }
+
+        @JavascriptInterface
+        fun openChannelAndMinimize(url: String) {
+            if (url.isBlank()) return
+            runOnUiThread { this@MainActivity.openChannelAndMinimize(url) }
+        }
+
+        @JavascriptInterface
+        fun navigateBack(isBehind: Boolean, isChannel: Boolean) {
+            runOnUiThread { navigateBackFromHeader(isBehind, isChannel) }
+        }
+
+        @JavascriptInterface
+        fun openLiveChat(videoId: String) {
+            if (videoId.isBlank()) return
+            runOnUiThread { this@MainActivity.openLiveChat(videoId) }
         }
 
         @JavascriptInterface
@@ -1208,6 +1635,8 @@ class MainActivity : AppCompatActivity() {
         ) {
             hasActiveVideo = hasVideo
             isVideoPlaying = playing
+            if (hasVideo && videoId.isNotBlank()) currentVideoId = videoId
+            else if (!hasVideo) currentVideoId = ""
             if (title.isNotBlank()) currentVideoTitle = title
             if (channel.isNotBlank()) currentChannelName = channel
             currentPositionMs = positionMs.coerceAtLeast(0L)
@@ -1227,10 +1656,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
+        videoPulseAnim?.cancel()
+        behindPulseAnim?.cancel()
         try { unregisterReceiver(mediaControlReceiver) } catch (_: Exception) {}
         stopBackgroundService()
         binding.webView.destroy()
         binding.behindWebView.destroy()
+        if (liveChatInitialized) binding.liveChatWebView.destroy()
         super.onDestroy()
     }
 
