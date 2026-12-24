@@ -17,9 +17,13 @@ import com.vibecode.vibetube.data.AppPreferences
  */
 object VibeScripts {
 
-    fun buildDocumentStartScript(prefs: AppPreferences, isBehindBrowse: Boolean = false): String {
+    fun buildDocumentStartScript(
+        prefs: AppPreferences,
+        isBehindBrowse: Boolean = false,
+        maxSmoothHeight: Int = 720
+    ): String {
         val adBlock = prefs.adBlockEnabled
-        val smoothT606 = prefs.t606SmoothMode
+        val smoothMode = prefs.t606SmoothMode
         val bgPlay = prefs.backgroundPlayEnabled
         val sponsorBlock = prefs.sponsorBlockEnabled
         val hideShorts = prefs.hideShortsEnabled
@@ -33,7 +37,8 @@ object VibeScripts {
 
   const CFG = {
     adBlock: $adBlock,
-    smoothT606: $smoothT606,
+    smoothT606: $smoothMode,
+    maxSmoothHeight: $maxSmoothHeight,
     bgPlay: $bgPlay,
     sponsorBlock: $sponsorBlock,
     hideShorts: $hideShorts,
@@ -100,7 +105,7 @@ object VibeScripts {
   }
 
   // =========================================================================
-  // 1. UNISOC T606 HARDWARE DECODER OPTIMIZER (Block software AV1)
+  // 1. HARDWARE DECODER & BATTERY OPTIMIZER (Block software AV1, match screen)
   // =========================================================================
   if (CFG.smoothT606) {
     try {
@@ -125,7 +130,7 @@ object VibeScripts {
                 return Promise.resolve({ supported: false, smooth: false, powerEfficient: false });
               }
             }
-            if (config && config.video && (config.video.height > 720 || config.video.framerate > 45)) {
+            if (config && config.video && (config.video.height > CFG.maxSmoothHeight || config.video.framerate > 45)) {
               return Promise.resolve({ supported: true, smooth: false, powerEfficient: false });
             }
           } catch (_) {}

@@ -251,6 +251,27 @@ class MainActivity : AppCompatActivity() {
         binding.behindSwipeRefresh.setOnRefreshListener { binding.behindWebView.reload() }
     }
 
+    private val mobileUserAgent: String by lazy { buildDeviceUserAgent() }
+    private val adaptiveSmoothMaxHeight: Int by lazy {
+        val dm = resources.displayMetrics
+        val shortSide = minOf(dm.widthPixels, dm.heightPixels)
+        if (shortSide > 820) 1080 else 720
+    }
+
+    private fun buildDeviceUserAgent(): String {
+        return try {
+            val raw = WebSettings.getDefaultUserAgent(this)
+            // Remove WebView "; wv" token and "Version/x.y" so Google sign-in & m.youtube.com
+            // treat this device as standard Chrome Mobile with its own real Android version & model.
+            raw.replace("; wv)", ")")
+                .replace(Regex("Version/\\d+\\.\\d+\\s+"), "")
+                .trim()
+        } catch (_: Exception) {
+            "Mozilla/5.0 (Linux; Android ${Build.VERSION.RELEASE}; ${Build.MODEL}) " +
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView(wv: VibeWebView) {
         wv.setBackgroundColor(Color.BLACK)
@@ -272,7 +293,7 @@ class MainActivity : AppCompatActivity() {
             setSupportZoom(false)
             cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            userAgentString = MOBILE_USER_AGENT
+            userAgentString = mobileUserAgent
         }
 
         CookieManager.getInstance().apply {
@@ -332,7 +353,14 @@ class MainActivity : AppCompatActivity() {
                 binding.swipeRefresh.isRefreshing = false
                 binding.progressBar.visibility = View.GONE
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                    view?.evaluateJavascript(VibeScripts.buildDocumentStartScript(prefs, isBehindBrowse = false), null)
+                    view?.evaluateJavascript(
+                        VibeScripts.buildDocumentStartScript(
+                            prefs,
+                            isBehindBrowse = false,
+                            maxSmoothHeight = adaptiveSmoothMaxHeight
+                        ),
+                        null
+                    )
                 }
                 syncSleepTimerUi()
             }
@@ -447,12 +475,20 @@ class MainActivity : AppCompatActivity() {
             )
             mainScriptHandler = WebViewCompat.addDocumentStartJavaScript(
                 binding.webView,
-                VibeScripts.buildDocumentStartScript(prefs, isBehindBrowse = false),
+                VibeScripts.buildDocumentStartScript(
+                    prefs,
+                    isBehindBrowse = false,
+                    maxSmoothHeight = adaptiveSmoothMaxHeight
+                ),
                 allowedOrigins
             )
             behindScriptHandler = WebViewCompat.addDocumentStartJavaScript(
                 binding.behindWebView,
-                VibeScripts.buildDocumentStartScript(prefs, isBehindBrowse = true),
+                VibeScripts.buildDocumentStartScript(
+                    prefs,
+                    isBehindBrowse = true,
+                    maxSmoothHeight = adaptiveSmoothMaxHeight
+                ),
                 allowedOrigins
             )
         }
@@ -563,7 +599,7 @@ class MainActivity : AppCompatActivity() {
             setSupportZoom(false)
             cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            userAgentString = MOBILE_USER_AGENT
+            userAgentString = mobileUserAgent
         }
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
@@ -1995,7 +2031,5 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val YOUTUBE_HOME_URL = "https://m.youtube.com"
-        private const val MOBILE_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 14; Z2458) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }
 }

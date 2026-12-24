@@ -28,14 +28,14 @@
     <string name="sleep_opt_60m">60 phút (1 tiếng)</string>
     <string name="sleep_opt_custom">Tùy chỉnh thời gian...</string>
 
-    <string name="settings_title">Cài đặt VibeTube v3.23</string>
+    <string name="settings_title">Cài đặt VibeTube v3.24</string>
     <string name="settings_blocked_summary">Đã chặn %1$d quảng cáo · Đồng bộ 100%% tài khoản YouTube</string>
 
     <string name="setting_adblock">Chặn quảng cáo YouTube</string>
     <string name="setting_adblock_desc">Chặn quảng cáo đầu video, giữa video và bài tài trợ ở tầng mạng &amp; trang web</string>
 
-    <string name="setting_t606_smooth">Chế độ Mượt T606 (nubia V70)</string>
-    <string name="setting_t606_smooth_desc">Chặn giải mã phần mềm AV1, ưu tiên H.264/VP9 720p phần cứng &amp; tắt hiệu ứng nặng GPU</string>
+    <string name="setting_t606_smooth">Chế độ Mượt &amp; Tiết kiệm pin</string>
+    <string name="setting_t606_smooth_desc">Chặn giải mã phần mềm AV1, ưu tiên H.264/VP9 phần cứng phù hợp màn hình &amp; tắt hiệu ứng nặng GPU</string>
 
     <string name="setting_auto_pip">Tự động cửa sổ nổi (PiP)</string>
     <string name="setting_auto_pip_desc">Tự thu nhỏ video thành cửa sổ nổi khi nhấn Home hoặc vuốt xuống từ video</string>

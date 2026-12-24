@@ -64,11 +64,11 @@ app/src/main/
 
 ## Cài đặt nhanh (APK)
 
-1. Tải file `VibeTube-v3.23.apk` ở mục **Releases**.
+1. Tải file `VibeTube-v3.24.apk` ở mục **Releases**.
 2. Mở file `.apk` trên điện thoại Android (Android 8.0+) và cấp quyền **Cài đặt ứng dụng không xác định** nếu hệ thống yêu cầu.
 3. Hoặc cài qua cáp USB bằng ADB:
    ```powershell
-   adb install -r VibeTube-v3.23.apk
+   adb install -r VibeTube-v3.24.apk
    ```
 
 ---
