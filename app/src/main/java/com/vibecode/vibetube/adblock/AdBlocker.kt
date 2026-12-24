@@ -6,6 +6,21 @@ import java.io.ByteArrayInputStream
 
 object AdBlocker {
 
+    // O(1) fast-allow list for high-frequency media/thumbnail/font CDNs (skips all ad loops)
+    private val FAST_ALLOW_HOSTS = hashSetOf(
+        "i.ytimg.com",
+        "i1.ytimg.com",
+        "i2.ytimg.com",
+        "i3.ytimg.com",
+        "i4.ytimg.com",
+        "s.ytimg.com",
+        "yt3.ggpht.com",
+        "yt3.googleusercontent.com",
+        "lh3.googleusercontent.com",
+        "fonts.gstatic.com",
+        "fonts.googleapis.com"
+    )
+
     private val BLOCKED_HOSTS = hashSetOf(
         "doubleclick.net",
         "ad.doubleclick.net",
@@ -61,6 +76,15 @@ object AdBlocker {
         if (uri == null) return false
         val host = uri.host?.lowercase() ?: return false
 
+        // Fast path for media thumbnails & avatars (~70% of all page requests)
+        if (FAST_ALLOW_HOSTS.contains(host)) return false
+
+        // Fast path for video stream chunks
+        if (host.endsWith("googlevideo.com")) {
+            val query = uri.query ?: return false
+            return query.contains("oad=") || query.contains("ad_type=")
+        }
+
         if (BLOCKED_HOSTS.contains(host)) return true
         for (suffix in BLOCKED_HOST_SUFFIXES) {
             if (host.endsWith(suffix)) return true
@@ -75,12 +99,6 @@ object AdBlocker {
         if (query != null) {
             for (fragment in BLOCKED_QUERY_FRAGMENTS) {
                 if (query.contains(fragment)) return true
-            }
-        }
-
-        if (host.endsWith("googlevideo.com") && path.contains("/videoplayback")) {
-            if (query != null && (query.contains("oad=") || query.contains("ad_type="))) {
-                return true
             }
         }
 

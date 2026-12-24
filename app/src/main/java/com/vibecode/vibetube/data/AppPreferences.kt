@@ -2,10 +2,15 @@ package com.vibecode.vibetube.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.util.concurrent.atomic.AtomicLong
 
 class AppPreferences(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("vibetube_prefs", Context.MODE_PRIVATE)
+
+    // In-memory counter avoids SharedPreferences disk writes on every blocked ad request
+    private val blockedAdsAtomic = AtomicLong(prefs.getLong(KEY_BLOCKED_COUNT, 0L))
+    private val pendingFlushCount = AtomicLong(0L)
 
     var adBlockEnabled: Boolean
         get() = prefs.getBoolean(KEY_AD_BLOCK, true)
@@ -31,14 +36,22 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_HIDE_SHORTS, false)
         set(value) = prefs.edit().putBoolean(KEY_HIDE_SHORTS, value).apply()
 
-    var blockedAdsCount: Long
-        get() = prefs.getLong(KEY_BLOCKED_COUNT, 0L)
-        private set(value) = prefs.edit().putLong(KEY_BLOCKED_COUNT, value).apply()
+    val blockedAdsCount: Long
+        get() = blockedAdsAtomic.get()
 
     fun incrementBlockedAds(delta: Long = 1L): Long {
-        val next = blockedAdsCount + delta
-        blockedAdsCount = next
+        if (delta <= 0L) return blockedAdsAtomic.get()
+        val next = blockedAdsAtomic.addAndGet(delta)
+        if (pendingFlushCount.addAndGet(delta) >= 12L) {
+            flushBlockedAds()
+        }
         return next
+    }
+
+    fun flushBlockedAds() {
+        if (pendingFlushCount.getAndSet(0L) > 0L) {
+            prefs.edit().putLong(KEY_BLOCKED_COUNT, blockedAdsAtomic.get()).apply()
+        }
     }
 
     companion object {

@@ -159,7 +159,7 @@ object VibeScripts {
   }
 
   // =========================================================================
-  // 3. BEHIND-BROWSE MODE: INTERCEPT /watch TAPS & BLOCK INLINE PREVIEW PLAY
+  // 3. BEHIND-BROWSE MODE: INTERCEPT /watch & /shorts TAPS, BLOCK INLINE PREVIEW
   // =========================================================================
   if (CFG.isBehindBrowse) {
     try {
@@ -169,45 +169,72 @@ object VibeScripts {
       };
     } catch (_) {}
 
-    function isWatchUrl(raw) {
+    function isPlayableMediaUrl(raw) {
       if (!raw || typeof raw !== 'string') return false;
       try {
         const u = new URL(raw, window.location.origin);
-        return u.pathname === '/watch' && u.searchParams.has('v');
+        if (u.pathname === '/watch' && u.searchParams.has('v')) return true;
+        if (u.pathname === '/shorts' || u.pathname.startsWith('/shorts/')) return true;
+        return false;
       } catch (_) {
-        return raw.includes('/watch?v=');
+        return raw.includes('/watch?v=') || raw.includes('/shorts');
       }
     }
+
+    function openMediaInMain(raw) {
+      try {
+        const full = new URL(raw, window.location.origin).href;
+        if (window.VibeBridge && window.VibeBridge.openVideoFromBehind) {
+          window.VibeBridge.openVideoFromBehind(full);
+          return true;
+        }
+      } catch (_) {}
+      return false;
+    }
+
     document.addEventListener('click', function(e) {
-      const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-      if (!a) return;
-      const href = a.getAttribute('href') || a.href;
-      if (isWatchUrl(href)) {
-        try {
-          const full = new URL(href, window.location.origin).href;
-          if (window.VibeBridge && window.VibeBridge.openVideoFromBehind) {
-            e.preventDefault();
-            e.stopPropagation();
-            e.stopImmediatePropagation();
-            window.VibeBridge.openVideoFromBehind(full);
-          }
-        } catch (_) {}
+      const target = e.target;
+      if (!target || !target.closest) return;
+
+      // 1) Explicit video or Shorts card links (<a href="/watch?v=..."> or <a href="/shorts/...">)
+      const a = target.closest('a[href]');
+      if (a) {
+        const href = a.getAttribute('href') || a.href;
+        if (isPlayableMediaUrl(href) && openMediaInMain(href)) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          return;
+        }
+      }
+
+      // 2) Bottom pivot bar "Shorts" tab (SPA click without <a> href) -> open in main WebView!
+      const pivot = target.closest('ytm-pivot-bar-item-renderer');
+      if (pivot) {
+        const isShortsPivot = !!pivot.querySelector('.pivot-shorts') ||
+          (pivot.textContent || '').trim().toLowerCase() === 'shorts';
+        if (isShortsPivot && openMediaInMain('https://m.youtube.com/shorts')) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+        }
       }
     }, true);
 
     try {
       const origBehindPush = history.pushState.bind(history);
       history.pushState = function(state, title, url) {
-        if (typeof url === 'string' && isWatchUrl(url)) {
-          try {
-            const full = new URL(url, window.location.origin).href;
-            if (window.VibeBridge && window.VibeBridge.openVideoFromBehind) {
-              window.VibeBridge.openVideoFromBehind(full);
-              return;
-            }
-          } catch (_) {}
+        if (typeof url === 'string' && isPlayableMediaUrl(url) && openMediaInMain(url)) {
+          return;
         }
         return origBehindPush.apply(this, arguments);
+      };
+      const origBehindReplace = history.replaceState.bind(history);
+      history.replaceState = function(state, title, url) {
+        if (typeof url === 'string' && isPlayableMediaUrl(url) && openMediaInMain(url)) {
+          return;
+        }
+        return origBehindReplace.apply(this, arguments);
       };
     } catch (_) {}
   }
@@ -255,6 +282,51 @@ object VibeScripts {
     return stripped;
   }
 
+  function isReelAdEntry(entry) {
+    if (!entry || typeof entry !== 'object') return false;
+    if ('adSlotRenderer' in entry || 'adPlacement' in entry || 'reelAdEntry' in entry) return true;
+    const cmd = entry.command || {};
+    const rwe = cmd.reelWatchEndpoint || {};
+    if ('adClientParams' in rwe || 'adSignalsInfo' in rwe ||
+        rwe.inputType === 'REEL_WATCH_INPUT_TYPE_SEEDLESS_AD') {
+      return true;
+    }
+    try {
+      const s = JSON.stringify(entry);
+      if (s.includes('"adSlotRenderer"') ||
+          s.includes('"adClientParams"') ||
+          s.includes('"adBadgeRenderer"') ||
+          s.includes('"adBadgeViewModel"') ||
+          s.includes('"sponsoredBadge"') ||
+          s.includes('"REEL_WATCH_INPUT_TYPE_SEEDLESS_AD"') ||
+          s.includes('googleadservices.com') ||
+          s.includes('doubleclick.net')) {
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function buildJsonResponse(origResp, data) {
+    const cleanHeaders = new Headers();
+    origResp.headers.forEach((v, k) => {
+      const lk = k.toLowerCase();
+      if (lk !== 'content-encoding' && lk !== 'content-length') {
+        cleanHeaders.set(k, v);
+      }
+    });
+    cleanHeaders.set('content-type', 'application/json; charset=UTF-8');
+    const modified = new Response(JSON.stringify(data), {
+      status: origResp.status,
+      statusText: origResp.statusText,
+      headers: cleanHeaders
+    });
+    try {
+      Object.defineProperty(modified, 'url', { value: origResp.url, configurable: true });
+    } catch (_) {}
+    return modified;
+  }
+
   if (CFG.adBlock) {
     let _initPlayer = undefined;
     try {
@@ -275,7 +347,8 @@ object VibeScripts {
         const isSpaDataReq =
           url.includes('/youtubei/v1/browse') ||
           url.includes('/youtubei/v1/search') ||
-          url.includes('/youtubei/v1/next');
+          url.includes('/youtubei/v1/next') ||
+          url.includes('/youtubei/v1/reel/');
         if (isSpaDataReq) {
           try { if (window.__VIBE_SPA_START__) window.__VIBE_SPA_START__(); } catch (_) {}
         }
@@ -291,8 +364,28 @@ object VibeScripts {
         if (isSpaDataReq) {
           try { if (window.__VIBE_SPA_DONE__) window.__VIBE_SPA_DONE__(150); } catch (_) {}
         }
-        // ONLY intercept /youtubei/v1/player and /youtubei/v1/get_watch (playerResponse part only!)
-        if (url.includes('/youtubei/v1/player') || url.includes('/youtubei/v1/get_watch')) {
+
+        // 1) Strip Sponsored/Ad entries from Shorts reel_watch_sequence BEFORE they enter the carousel!
+        if (url.includes('/youtubei/v1/reel/reel_watch_sequence')) {
+          try {
+            const data = await resp.clone().json();
+            if (data && Array.isArray(data.entries)) {
+              const before = data.entries.length;
+              data.entries = data.entries.filter(e => !isReelAdEntry(e));
+              const removed = before - data.entries.length;
+              if (removed > 0) {
+                notifyAdBlocked(removed);
+                return buildJsonResponse(resp, data);
+              }
+            }
+          } catch (_) {}
+          return resp;
+        }
+
+        // 2) Strip pre-roll/mid-roll video ads on player / get_watch / reel_item_watch playerResponse
+        if (url.includes('/youtubei/v1/player') ||
+            url.includes('/youtubei/v1/get_watch') ||
+            url.includes('/youtubei/v1/reel/reel_item_watch')) {
           try {
             const data = await resp.clone().json();
             let stripped = 0;
@@ -309,25 +402,7 @@ object VibeScripts {
               }
             }
             if (stripped === 0) return resp;
-
-            const cleanHeaders = new Headers();
-            resp.headers.forEach((v, k) => {
-              const lk = k.toLowerCase();
-              if (lk !== 'content-encoding' && lk !== 'content-length') {
-                cleanHeaders.set(k, v);
-              }
-            });
-            cleanHeaders.set('content-type', 'application/json; charset=UTF-8');
-
-            const modified = new Response(JSON.stringify(data), {
-              status: resp.status,
-              statusText: resp.statusText,
-              headers: cleanHeaders
-            });
-            try {
-              Object.defineProperty(modified, 'url', { value: resp.url, configurable: true });
-            } catch (_) {}
-            return modified;
+            return buildJsonResponse(resp, data);
           } catch (_) {
             return resp;
           }
@@ -365,6 +440,8 @@ object VibeScripts {
       ytm-ad-slot-renderer,
       ytm-in-feed-ad-layout-renderer,
       ad-slot-renderer,
+      ytm-ad-badge-renderer,
+      ad-badge-view-model,
       ytm-item-section-renderer:has(> ytm-ad-slot-renderer:only-child),
       ytm-item-section-renderer:has(> ad-slot-renderer:only-child),
       ytm-item-section-renderer:has(> ytm-promoted-sparkles-web-renderer:only-child),
@@ -389,6 +466,11 @@ object VibeScripts {
         padding: 0 !important;
         visibility: hidden !important;
         pointer-events: none !important;
+      }
+
+      /* Prevent flash of sponsored Shorts reels while runtime auto-skip advances to the next Short */
+      ytm-reel-video-renderer:has(ad-slot-renderer, ytm-ad-slot-renderer, ad-badge-view-model, ytm-ad-badge-renderer, ytm-promoted-sparkles-web-renderer) {
+        opacity: 0 !important;
       }
 
       /* Hide ONLY the redundant All / Related chip bar itself — NEVER hide .related-chips-slot-wrapper
@@ -936,23 +1018,6 @@ object VibeScripts {
     } catch (_) {}
   }
 
-  function reportWatchDiagIfNeeded() {
-    try {
-      if (!isWatchRoute() || !window.VibeBridge || !window.VibeBridge.onWatchDiag) return;
-      const wn = document.querySelector('ytm-single-column-watch-next-results-renderer');
-      const kids = wn ? Array.prototype.slice.call(wn.children, 0, 6).map(c =>
-        c.tagName.toLowerCase().replace(/^ytm-/, '') + ':' + Math.round(c.getBoundingClientRect().height)
-      ).join(',') : 'no-wn';
-      const meta = document.querySelector('ytm-slim-video-metadata-section-renderer');
-      const mInfo = meta ? ('m=' + Math.round(meta.getBoundingClientRect().top) + '/' + Math.round(meta.getBoundingClientRect().height)) : 'm=null';
-      const msg = mInfo + ' sy=' + Math.round(window.scrollY) + ' [' + kids + ']';
-      if (msg !== lastDiagSent) {
-        lastDiagSent = msg;
-        window.VibeBridge.onWatchDiag(msg);
-      }
-    } catch (_) {}
-  }
-
   function ensureWatchLayoutClean() {
     try {
       if (!isWatchRoute() || !document.documentElement) return;
@@ -961,22 +1026,20 @@ object VibeScripts {
 
       if (!userScrolledWatch && (Date.now() - watchEnteredAt) < 1800) {
         resetWatchScrollToTop();
-      }
-
-      const player = document.querySelector('#player-container-id, .player-container');
-      const meta = document.querySelector('ytm-slim-video-metadata-section-renderer, ytm-watch-metadata');
-      const below = document.querySelector('.watch-below-the-player, ytm-single-column-watch-next-results-renderer');
-      if (player && meta && below && window.scrollY < 4) {
-        const pr = player.getBoundingClientRect();
-        const mr = meta.getBoundingClientRect();
-        if (pr.height > 80 && mr.height > 10 && mr.top < pr.bottom - 4) {
-          const placeholder = document.querySelector('ytm-watch .player-placeholder, ytm-watch .player-size');
-          if (placeholder && placeholder.getBoundingClientRect().height < pr.height - 4) {
-            placeholder.style.setProperty('min-height', Math.ceil(pr.height) + 'px', 'important');
+        const player = document.querySelector('#player-container-id, .player-container');
+        const meta = document.querySelector('ytm-slim-video-metadata-section-renderer, ytm-watch-metadata');
+        const below = document.querySelector('.watch-below-the-player, ytm-single-column-watch-next-results-renderer');
+        if (player && meta && below && window.scrollY < 4) {
+          const pr = player.getBoundingClientRect();
+          const mr = meta.getBoundingClientRect();
+          if (pr.height > 80 && mr.height > 10 && mr.top < pr.bottom - 4) {
+            const placeholder = document.querySelector('ytm-watch .player-placeholder, ytm-watch .player-size');
+            if (placeholder && placeholder.getBoundingClientRect().height < pr.height - 4) {
+              placeholder.style.setProperty('min-height', Math.ceil(pr.height) + 'px', 'important');
+            }
           }
         }
       }
-      reportWatchDiagIfNeeded();
       ensureLiveChatCard();
     } catch (_) {}
   }
@@ -985,6 +1048,7 @@ object VibeScripts {
     const path = window.location.pathname || '/';
     const vid = getVideoId();
     const onWatch = !CFG.isBehindBrowse && path.startsWith('/watch');
+    const onShorts = !CFG.isBehindBrowse && (path === '/shorts' || path.startsWith('/shorts/'));
     const onChannel = isChannelPath(path);
     setHtmlClass('vibe-on-watch', onWatch);
     setHtmlClass('vibe-on-channel', onChannel);
@@ -1006,12 +1070,17 @@ object VibeScripts {
         setTimeout(ensureWatchLayoutClean, 2200);
       } else if (!onWatch) {
         lastWatchVid = '';
+        if (onShorts) {
+          hideSpaLoaderNow();
+          setTimeout(skipShortsAdIfActive, 180);
+          setTimeout(skipShortsAdIfActive, 600);
+        }
       }
 
       if (!CFG.isBehindBrowse) {
         try {
           if (window.VibeBridge && window.VibeBridge.onRouteChanged) {
-            window.VibeBridge.onRouteChanged(onWatch, !wasWatch && onWatch);
+            window.VibeBridge.onRouteChanged(onWatch, onShorts, !wasWatch && onWatch);
           }
         } catch (_) {}
       }
@@ -1217,8 +1286,12 @@ object VibeScripts {
           !!pivot.querySelector('[aria-selected="true"]');
         if (selected) return;
         const label = (pivot.textContent || '').trim().toLowerCase();
-        const mode = label.includes('short') ? 'shorts' : 'feed';
-        showTabSkeleton(mode, 50, true);
+        // Shorts tab opens a full-screen vertical video player (not a 2-col grid) -> sleek top red bar only!
+        if (label.includes('short') || pivot.querySelector('.pivot-shorts')) {
+          showSpaBarOnly();
+        } else {
+          showTabSkeleton('feed', 50, true);
+        }
       }
     } catch (_) {}
   }, true);
@@ -1724,26 +1797,129 @@ object VibeScripts {
       .catch(() => {});
   }
 
+  let lastProgressPosMs = -1;
+  let lastShortsAdSkipAt = 0;
+
+  function isElementShortsAd(container) {
+    if (!container) return false;
+    if (container.querySelector(
+      'ad-slot-renderer, ytm-ad-slot-renderer, ytm-promoted-sparkles-web-renderer, ' +
+      'ytm-ad-badge-renderer, ad-badge-view-model, .ad-showing, .ad-interrupting, ' +
+      'ytm-reel-player-overlay-renderer[is-ad], reel-player-overlay-renderer[is-ad], ' +
+      'a[href*="googleadservices.com"], a[href*="doubleclick.net"]'
+    )) {
+      return true;
+    }
+    try {
+      const badges = container.querySelectorAll('span, badge-shape, .yt-badge-shape__text, [class*="badge"]');
+      for (let i = 0; i < badges.length && i < 40; i++) {
+        const t = (badges[i].textContent || '').trim().toLowerCase();
+        if (t === 'sponsored' || t === 'được tài trợ' || t === 'quảng cáo') return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function skipShortsAdIfActive() {
+    if (!CFG.adBlock || CFG.isBehindBrowse) return false;
+    const p = window.location.pathname || '';
+    if (!(p === '/shorts' || p.startsWith('/shorts/'))) return false;
+
+    const now = Date.now();
+    if (now - lastShortsAdSkipAt < 550) return false;
+
+    let activeItem = document.querySelector('ytm-reel-video-renderer[is-active], .reel-video-in-sequence[is-active]');
+    if (!activeItem) {
+      const items = document.querySelectorAll('ytm-reel-video-renderer, .reel-video-in-sequence');
+      let bestDist = 99999;
+      for (let i = 0; i < items.length; i++) {
+        const d = Math.abs(items[i].getBoundingClientRect().top);
+        if (d < bestDist) {
+          bestDist = d;
+          activeItem = items[i];
+        }
+      }
+    }
+    if (!activeItem || !isElementShortsAd(activeItem)) return false;
+
+    lastShortsAdSkipAt = now;
+    try {
+      const v = activeItem.querySelector('video') || getActiveVideo();
+      if (v) {
+        v.muted = true;
+        v.pause();
+      }
+    } catch (_) {}
+    notifyAdBlocked(1);
+
+    // Advance cleanly to the next Short!
+    const nextBtn = document.querySelector(
+      '#navigation-button-down button, button[aria-label*="Next video"], button[aria-label*="Video tiếp theo"]'
+    );
+    if (nextBtn) {
+      nextBtn.click();
+      return true;
+    }
+    const nextEl = activeItem.nextElementSibling;
+    if (nextEl && nextEl.scrollIntoView) {
+      try {
+        nextEl.scrollIntoView({ behavior: 'instant', block: 'start' });
+        return true;
+      } catch (_) {}
+    }
+    const scroller = activeItem.closest('#shorts-container, ytm-shorts, .reel-video-in-sequence-scroller') || document.scrollingElement;
+    if (scroller) {
+      scroller.scrollTop += (window.innerHeight || 720);
+      return true;
+    }
+    return false;
+  }
+
+  function getActiveVideo() {
+    const videos = document.querySelectorAll('video');
+    if (!videos.length) return null;
+    if (videos.length === 1) return videos[0];
+    let best = null;
+    let bestScore = -1;
+    const vh = window.innerHeight || 800;
+    for (let i = 0; i < videos.length; i++) {
+      const v = videos[i];
+      const r = v.getBoundingClientRect();
+      const visH = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+      let score = visH;
+      if (!v.paused && !v.ended && v.readyState >= 2) score += 10000;
+      if (v.src || v.currentSrc) score += 1000;
+      if (score > bestScore) {
+        bestScore = score;
+        best = v;
+      }
+    }
+    return best || videos[0];
+  }
+
   function lightweightTick() {
     try {
       syncRouteState();
       injectHeaderIcons();
       if (CFG.isBehindBrowse) return;
-      syncEngagementPanelState();
 
-      const video = document.querySelector('video');
-      const vid = getVideoId();
-
-      if (vid && vid !== lastVideoId) {
-        lastVideoId = vid;
-        fetchSponsor(vid);
-      }
-
-      if (isWatchRoute()) {
+      const onWatch = isWatchRoute();
+      if (onWatch) {
+        syncEngagementPanelState();
         ensureWatchLayoutClean();
       } else {
         const lcc = document.getElementById('vibe-livechat-card');
         if (lcc) lcc.remove();
+        if (skipShortsAdIfActive()) return;
+      }
+
+      const video = getActiveVideo();
+      const vid = getVideoId();
+
+      if (vid && vid !== lastVideoId) {
+        lastVideoId = vid;
+        lastProgressPosMs = -1;
+        fetchSponsor(vid);
       }
 
       if (video) {
@@ -1769,9 +1945,13 @@ object VibeScripts {
           }
         }
 
+        const isPlaying = !video.paused && !video.ended && video.readyState >= 2;
+        if (isPlaying) lastPlayingAt = Date.now();
         const posMs = isFinite(video.currentTime) ? Math.max(0, Math.round(video.currentTime * 1000)) : 0;
         const durMs = (isFinite(video.duration) && video.duration > 0) ? Math.round(video.duration * 1000) : 0;
-        if (durMs > 0) {
+
+        if (durMs > 0 && (isPlaying || Math.abs(posMs - lastProgressPosMs) >= 400)) {
+          lastProgressPosMs = posMs;
           const permille = Math.round((posMs / durMs) * 1000);
           try {
             if (window.VibeBridge && window.VibeBridge.onProgressUpdate) {
@@ -1782,15 +1962,13 @@ object VibeScripts {
 
         if (video.readyState >= 2 && vid && readySentId !== vid) {
           readySentId = vid;
-          ensureWatchLayoutClean();
+          if (onWatch) ensureWatchLayoutClean();
           syncWebMediaSessionHandlers();
           try { if (window.VibeBridge && window.VibeBridge.onVideoReady) window.VibeBridge.onVideoReady(); } catch (_) {}
         }
 
-        const isPlaying = !video.paused && !video.ended && video.readyState >= 2;
-        if (isPlaying) lastPlayingAt = Date.now();
         const title = document.title.replace(/\s*-\s*YouTube\s*$/i, '').trim() || 'VibeTube';
-        const channel = getChannelName();
+        const channel = onWatch ? getChannelName() : 'YouTube';
         const stateKey = vid + '|' + isPlaying + '|' + title + '|' + channel + '|' + (durMs > 0 ? Math.round(durMs / 1000) : 0);
         if (stateKey !== lastStateKey) {
           lastStateKey = stateKey;
@@ -1803,6 +1981,7 @@ object VibeScripts {
         }
       } else if (lastStateKey !== 'NONE') {
         lastStateKey = 'NONE';
+        lastProgressPosMs = -1;
         try {
           if (window.VibeBridge && window.VibeBridge.onVideoStateChanged) {
             window.VibeBridge.onVideoStateChanged('', 'VibeTube', '', false, false, 0, 0);
@@ -1814,7 +1993,7 @@ object VibeScripts {
 
   window.__VIBE_CONTROLS__ = {
     togglePlay: () => {
-      const v = document.querySelector('video');
+      const v = getActiveVideo();
       if (!v) return;
       if (v.paused) {
         userPaused = false;
@@ -1828,26 +2007,26 @@ object VibeScripts {
     },
     play: () => {
       userPaused = false;
-      const v = document.querySelector('video');
+      const v = getActiveVideo();
       if (v) v.play().catch(() => {});
       setTimeout(lightweightTick, 120);
     },
     pause: () => {
       userPaused = true;
       pipResumeUntil = 0;
-      const v = document.querySelector('video');
+      const v = getActiveVideo();
       if (v) v.pause();
       setTimeout(lightweightTick, 120);
     },
     seekBy: (s) => {
-      const v = document.querySelector('video');
+      const v = getActiveVideo();
       if (v && isFinite(v.duration)) {
         v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + s));
         setTimeout(lightweightTick, 120);
       }
     },
     seekTo: (sec) => {
-      const v = document.querySelector('video');
+      const v = getActiveVideo();
       if (v && isFinite(v.duration) && isFinite(sec)) {
         v.currentTime = Math.max(0, Math.min(v.duration, sec));
         setTimeout(lightweightTick, 120);
@@ -1871,7 +2050,7 @@ object VibeScripts {
     setMiniMode: (on) => {
       setHtmlClass('vibe-mini-mode', !!on);
       if (on) {
-        const v = document.querySelector('video');
+        const v = getActiveVideo();
         if (v && !v.ended && v.paused && !userPaused) {
           v.play().catch(() => {});
         }
@@ -1883,12 +2062,12 @@ object VibeScripts {
       // so returning from PiP never leaves player controls & gestures hidden!
       setHtmlClass('vibe-mini-mode', false);
       if (on) {
-        const v = document.querySelector('video');
+        const v = getActiveVideo();
         const wasPlaying = v && (!v.paused || (Date.now() - lastPlayingAt) < 2000);
         if (wasPlaying && !userPaused) {
           pipResumeUntil = Date.now() + 2600;
           const keepAlive = () => {
-            const cur = document.querySelector('video');
+            const cur = getActiveVideo();
             if (cur && cur.paused && !cur.ended && !userPaused) {
               cur.play().catch(() => {});
             }
@@ -1921,18 +2100,29 @@ object VibeScripts {
     onDomReady();
   }
 
-  setInterval(lightweightTick, 800);
+  setInterval(lightweightTick, CFG.isBehindBrowse ? 2500 : 1000);
 })();
         """.trimIndent()
     }
 
     /**
-     * Clean mobile-fit viewport + pure AMOLED dark styling for YouTube's official Live Chat popout.
+     * Clean mobile-fit viewport + pure AMOLED dark styling + Real-time-only filter
+     * (hides all historical backfill messages on open and shows ONLY brand-new live messages!).
      */
     fun buildLiveChatScript(): String {
         return """
 (function() {
   'use strict';
+  if (window.__VIBE_LIVECHAT_INIT__) return;
+  window.__VIBE_LIVECHAT_INIT__ = true;
+
+  let liveReady = false;
+  let settleTimer = null;
+
+  if (document.documentElement) {
+    document.documentElement.classList.add('vibe-chat-initializing');
+  }
+
   function applyChatFit() {
     try {
       if (document.head && !document.getElementById('vibe-chat-vp')) {
@@ -1964,14 +2154,104 @@ object VibeScripts {
           #overflow, #close-button, yt-live-chat-header-renderer #action-buttons {
             display: none !important;
           }
+          /* Hide historical backfill messages from before user opened chat */
+          html.vibe-chat-initializing yt-live-chat-item-list-renderer #items {
+            opacity: 0 !important;
+          }
+          .vibe-old-chat-msg {
+            display: none !important;
+          }
+          #vibe-chat-wait {
+            padding: 24px 16px;
+            text-align: center;
+            color: #71717a;
+            font-family: Roboto, sans-serif;
+            font-size: 13px;
+            line-height: 1.4;
+          }
         `;
         parent.appendChild(st);
       }
     } catch (_) {}
   }
+
+  function ensureWaitBanner(itemsEl) {
+    try {
+      const scroller = itemsEl && itemsEl.parentElement;
+      if (!scroller) return;
+      const hasVisible = Array.prototype.some.call(
+        itemsEl.children,
+        el => !el.classList.contains('vibe-old-chat-msg')
+      );
+      let banner = document.getElementById('vibe-chat-wait');
+      if (hasVisible) {
+        if (banner) banner.remove();
+      } else if (!banner) {
+        banner = document.createElement('div');
+        banner.id = 'vibe-chat-wait';
+        banner.textContent = 'Đang kết nối trò chuyện trực tiếp... Tin nhắn mới sẽ hiển thị tại đây.';
+        scroller.insertBefore(banner, itemsEl);
+      }
+    } catch (_) {}
+  }
+
+  function hideExistingMessages(itemsEl) {
+    if (!itemsEl) return;
+    const kids = itemsEl.children;
+    for (let i = 0; i < kids.length; i++) {
+      kids[i].classList.add('vibe-old-chat-msg');
+    }
+    ensureWaitBanner(itemsEl);
+  }
+
+  window.__VIBE_CLEAR_OLD_CHAT__ = function() {
+    try {
+      const itemsEl = document.querySelector('yt-live-chat-item-list-renderer #items');
+      if (itemsEl) hideExistingMessages(itemsEl);
+    } catch (_) {}
+  };
+
+  function attachRealtimeFilter() {
+    applyChatFit();
+    const itemsEl = document.querySelector('yt-live-chat-item-list-renderer #items');
+    if (!itemsEl) {
+      setTimeout(attachRealtimeFilter, 80);
+      return;
+    }
+    if (itemsEl.__vibeRtHooked) return;
+    itemsEl.__vibeRtHooked = true;
+
+    hideExistingMessages(itemsEl);
+
+    const armLive = () => {
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => {
+        liveReady = true;
+        if (document.documentElement) {
+          document.documentElement.classList.remove('vibe-chat-initializing');
+        }
+        ensureWaitBanner(itemsEl);
+      }, 360);
+    };
+    armLive();
+
+    const obs = new MutationObserver(() => {
+      if (!liveReady) {
+        hideExistingMessages(itemsEl);
+        armLive();
+      } else {
+        const w = document.getElementById('vibe-chat-wait');
+        if (w) w.remove();
+      }
+    });
+    obs.observe(itemsEl, { childList: true });
+  }
+
   applyChatFit();
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', applyChatFit, { once: true });
+    document.addEventListener('DOMContentLoaded', attachRealtimeFilter, { once: true });
+  } else {
+    attachRealtimeFilter();
   }
 })();
         """.trimIndent()
