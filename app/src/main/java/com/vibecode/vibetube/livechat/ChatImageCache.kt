@@ -14,6 +14,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.util.LruCache
 import java.net.HttpURLConnection
 import java.net.URL
@@ -25,12 +26,18 @@ import kotlin.math.abs
  * Lightweight zero-dependency image cache for Live Chat avatars (48px),
  * custom YouTube emojis (48px), and member badges (32px).
  * - Capped at 6 MB RAM via LruCache (holds ~400-600 tiny chat icons effortlessly)
+ * - Runs on THREAD_PRIORITY_BACKGROUND so decoding never stutters UI or video
  * - Deduplicates concurrent downloads so spammed emojis download ONLY ONCE!
  */
 object ChatImageCache {
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val loaderPool = Executors.newFixedThreadPool(3)
+    private val loaderPool = Executors.newFixedThreadPool(3) { r ->
+        Thread({
+            try { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) } catch (_: Exception) {}
+            r.run()
+        }, "vibe-chat-img").apply { isDaemon = true }
+    }
     private val inFlight = ConcurrentHashMap<String, MutableList<(Bitmap?) -> Unit>>()
 
     private val bitmapCache = object : LruCache<String, Bitmap>(6 * 1024 * 1024) {
@@ -123,6 +130,26 @@ object ChatImageCache {
     fun toInlineDrawable(bmp: Bitmap, sizePx: Int): Drawable {
         return BitmapDrawable(null, bmp).apply {
             setBounds(0, 0, sizePx, sizePx)
+        }
+    }
+
+    /**
+     * Silently preloads a queued message's avatar, badges & emojis into LruCache
+     * BEFORE it drips onto screen -> zero layout jumps & zero bind stutter!
+     */
+    fun preloadMessage(msg: LiveChatMessage) {
+        if (msg.authorPhotoUrl.isNotBlank() && getCached(msg.authorPhotoUrl, circular = true) == null) {
+            load(msg.authorPhotoUrl, circular = true, targetPx = 64) {}
+        }
+        for (b in msg.badgeIconUrls) {
+            if (b.isNotBlank() && getCached(b, circular = false) == null) {
+                load(b, circular = false, targetPx = 40) {}
+            }
+        }
+        for (seg in msg.segments) {
+            if (seg is ChatSegment.Emoji && seg.imageUrl.isNotBlank() && getCached(seg.imageUrl, circular = false) == null) {
+                load(seg.imageUrl, circular = false, targetPx = 64) {}
+            }
         }
     }
 

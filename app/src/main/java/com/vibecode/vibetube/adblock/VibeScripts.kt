@@ -684,9 +684,11 @@ object VibeScripts {
         opacity: 0.55 !important;
       }
 
-      /* Keep expanded Comments / Description engagement panels below status bar
+      /* Keep expanded Comments / Description engagement panels & fullscreen settings dialogs below status bar
          (offsets our -48dp watch header shift so drag handle, title & X button stay 100% visible!) */
-      html.vibe-on-watch ytm-engagement-panel-section-list-renderer.is-fullscreen .engagement-panel-container {
+      html.vibe-on-watch ytm-engagement-panel-section-list-renderer.is-fullscreen .engagement-panel-container,
+      html.vibe-on-watch .dialog-container.dialog-fullscreen,
+      html.vibe-on-watch .ytSpecDialogLayoutFullscreen {
         padding-top: 48px !important;
         box-sizing: border-box !important;
         background-color: #0f0f0f !important;
@@ -694,7 +696,9 @@ object VibeScripts {
       html.vibe-on-watch.vibe-panel-fullscreen #vibe-watch-collapse,
       html.vibe-on-watch:has(ytm-engagement-panel-section-list-renderer.is-fullscreen) #vibe-watch-collapse,
       html.vibe-on-watch.vibe-panel-fullscreen #vibe-watch-timer,
-      html.vibe-on-watch:has(ytm-engagement-panel-section-list-renderer.is-fullscreen) #vibe-watch-timer {
+      html.vibe-on-watch:has(ytm-engagement-panel-section-list-renderer.is-fullscreen) #vibe-watch-timer,
+      html.vibe-on-watch.vibe-web-overlay-open #vibe-watch-collapse,
+      html.vibe-on-watch.vibe-web-overlay-open #vibe-watch-timer {
         display: none !important;
       }
 
@@ -1739,10 +1743,12 @@ object VibeScripts {
     document.addEventListener('touchstart', function(e) {
       if (!isWatchRoute() || e.touches.length !== 1) return;
       syncEngagementPanelState();
+      syncWebOverlayState();
       if (document.documentElement &&
           (document.documentElement.classList.contains('vibe-pip-mode') ||
            document.documentElement.classList.contains('vibe-mini-mode') ||
-           document.documentElement.classList.contains('vibe-panel-fullscreen'))) return;
+           document.documentElement.classList.contains('vibe-panel-fullscreen') ||
+           document.documentElement.classList.contains('vibe-web-overlay-open'))) return;
 
       const video = getActiveVideo();
       if (!video) return;
@@ -1815,6 +1821,8 @@ object VibeScripts {
       clearTimeout(longPressTimer);
       setTimeout(syncEngagementPanelState, 120);
       setTimeout(syncEngagementPanelState, 420);
+      setTimeout(syncWebOverlayState, 80);
+      setTimeout(syncWebOverlayState, 240);
       if (isBoosting2x) {
         isBoosting2x = false;
         const v = document.querySelector('video');
@@ -1825,13 +1833,135 @@ object VibeScripts {
     }
     document.addEventListener('touchend', endTouch, { passive: true });
     document.addEventListener('touchcancel', endTouch, { passive: true });
+
+    // Immediate burst-sync when tapping player settings / quality / more-options controls
+    // (ensures native Live Chat yields within 1 frame so Video Quality & Settings menus appear on top!)
+    document.addEventListener('click', function(e) {
+      if (!isWatchRoute()) return;
+      const t = e.target;
+      const hitSettings = !!(t && t.closest && t.closest(
+        '.player-settings-icon, .ytp-settings-button, #player-control-overlay, ' +
+        'ytm-custom-control, bottom-sheet-container, .dialog-container, .dialog, ' +
+        'c3-overlay, ytw-scrim, button[aria-label*="Settings"], button[aria-label*="Cài đặt"], ' +
+        'button[aria-label*="Quality"], button[aria-label*="Chất lượng"], ' +
+        'button[aria-label*="More options"], button[aria-label*="Tùy chọn khác"]'
+      ));
+      if (hitSettings || lastWebOverlayOpen) {
+        setTimeout(syncWebOverlayState, 16);
+        setTimeout(syncWebOverlayState, 90);
+        setTimeout(syncWebOverlayState, 220);
+        setTimeout(syncWebOverlayState, 420);
+      }
+    }, true);
   }
 
   // =========================================================================
-  // 8B. REAL-TIME ENGAGEMENT PANEL STATE (Comments / Description sheets)
+  // 8B. REAL-TIME ENGAGEMENT PANEL & VIDEO SETTINGS OVERLAY STATE
+  //     Detects YouTube bottom sheets, dialogs & quality pickers so native
+  //     Live Chat yields cleanly while user adjusts video resolution/settings!
   // =========================================================================
   let lastPanelKey = '';
+  let lastWebOverlayOpen = false;
   let panelObserverStarted = false;
+  const observedOverlayHosts = new WeakSet();
+
+  function isVisibleOverlayEl(el) {
+    if (!el || !el.isConnected) return false;
+    if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
+    try {
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.01) {
+        return false;
+      }
+      const r = el.getBoundingClientRect();
+      const vw = window.innerWidth || 500;
+      const vh = window.innerHeight || 900;
+      return r.width > 24 && r.height > 24 && r.bottom > 4 && r.top < (vh - 4) && r.right > 4 && r.left < (vw - 4);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function detectWebOverlayOpen() {
+    if (CFG.isBehindBrowse || !isWatchRoute()) return false;
+    try {
+      const b = document.body;
+      const de = document.documentElement;
+      if (b && (b.hasAttribute('bottom-sheet-open') ||
+                b.hasAttribute('bottom-sheet-overlay-body-open') ||
+                b.hasAttribute('modal-open-body'))) {
+        return true;
+      }
+      if (de && (de.hasAttribute('bottom-sheet-open') ||
+                 de.hasAttribute('bottom-sheet-overlay-body-open') ||
+                 de.hasAttribute('modal-open-body'))) {
+        return true;
+      }
+
+      const mp = document.getElementById('movie_player');
+      if (mp && (mp.classList.contains('ytp-settings-shown') || mp.classList.contains('ytp-menu-shown'))) {
+        return true;
+      }
+
+      // Any visible child inside ANY YouTube bottom-sheet-container (m.youtube.com mounts 2 of them!)
+      const bscs = document.querySelectorAll('bottom-sheet-container');
+      for (let bIdx = 0; bIdx < bscs.length; bIdx++) {
+        const bsc = bscs[bIdx];
+        if (!bsc || bsc.hidden || !bsc.children || bsc.children.length === 0) continue;
+        for (let i = 0; i < bsc.children.length; i++) {
+          if (isVisibleOverlayEl(bsc.children[i])) return true;
+        }
+      }
+
+      // Specific C3 / Wiz / Scrim / Modal / Player Settings overlay selectors
+      const nodes = document.querySelectorAll(
+        'c3-overlay.bottom-sheet-overlay, ' +
+        'c3-overlay.bottom-sheet-overlay-scrim, ' +
+        'body > c3-overlay, ' +
+        '.ytWebScrimHostBottomSheet, ' +
+        '.ytWebScrimDialogContainer, ' +
+        '.YtmBottomSheetOverlayRendererScrimContainer, ' +
+        '.ytSpecBottomSheetLayoutHost, ' +
+        'bottom-sheet-layout, ' +
+        '.dialog-container .dialog, ' +
+        '.dialog.modern-dialog, ' +
+        '.ytSpecDialogLayoutHost, ' +
+        'ytm-dialog, ' +
+        'dialog[open], ' +
+        '.ytp-popup.ytp-settings-menu, ' +
+        '[role="dialog"], ' +
+        '[aria-modal="true"]'
+      );
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (n.id && n.id.startsWith('vibe-')) continue;
+        if (n.classList && n.classList.contains('error-screen-interstitial')) continue;
+        if (n.closest && n.closest('ytm-custom-control, .error-screen-interstitial, #vibe-watch-collapse, #vibe-watch-timer')) continue;
+        if (isVisibleOverlayEl(n)) return true;
+      }
+
+      // Also yield if an engagement panel is explicitly open
+      if (b && b.hasAttribute('engagement-panel-open')) {
+        const sr = document.querySelector('panel-container ytm-engagement-panel-section-list-renderer');
+        if (sr && isVisibleOverlayEl(sr)) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function syncWebOverlayState(force) {
+    try {
+      if (CFG.isBehindBrowse) return;
+      const open = detectWebOverlayOpen();
+      setHtmlClass('vibe-web-overlay-open', open);
+      if (force || open !== lastWebOverlayOpen) {
+        lastWebOverlayOpen = open;
+        if (window.VibeBridge && window.VibeBridge.onWebOverlayState) {
+          window.VibeBridge.onWebOverlayState(open);
+        }
+      }
+    } catch (_) {}
+  }
 
   function syncEngagementPanelState() {
     try {
@@ -1865,35 +1995,54 @@ object VibeScripts {
     if (CFG.isBehindBrowse || panelObserverStarted || !document.body) return;
     panelObserverStarted = true;
     try {
-      const obs = new MutationObserver(() => syncEngagementPanelState());
-      obs.observe(document.body, {
-        attributes: true,
-        attributeFilter: ['engagement-panel-open', 'draggable-engagement-panel']
+      const syncAll = () => {
+        syncEngagementPanelState();
+        syncWebOverlayState();
+      };
+      const obs = new MutationObserver(() => {
+        attachDynamicOverlayHosts(obs);
+        syncAll();
       });
-      const pc = document.querySelector('panel-container');
-      if (pc) {
-        obs.observe(pc, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ['class', 'visibility']
-        });
-      } else {
-        const findPcObs = new MutationObserver(() => {
-          const found = document.querySelector('panel-container');
-          if (found) {
-            findPcObs.disconnect();
-            obs.observe(found, {
+
+      function attachDynamicOverlayHosts(observer) {
+        const hosts = document.querySelectorAll('panel-container, bottom-sheet-container, dialog-container, .dialog-container');
+        for (let i = 0; i < hosts.length; i++) {
+          const h = hosts[i];
+          if (!observedOverlayHosts.has(h)) {
+            observedOverlayHosts.add(h);
+            observer.observe(h, {
               childList: true,
               subtree: true,
               attributes: true,
-              attributeFilter: ['class', 'visibility']
+              attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'visibility']
             });
-            syncEngagementPanelState();
           }
-        });
-        findPcObs.observe(document.body, { childList: true, subtree: true });
+        }
+        const appEl = document.querySelector('ytm-app');
+        if (appEl && !observedOverlayHosts.has(appEl)) {
+          observedOverlayHosts.add(appEl);
+          observer.observe(appEl, { childList: true });
+        }
       }
+
+      obs.observe(document.body, {
+        childList: true,
+        attributes: true,
+        attributeFilter: [
+          'engagement-panel-open',
+          'draggable-engagement-panel',
+          'bottom-sheet-open',
+          'bottom-sheet-overlay-body-open',
+          'modal-open-body'
+        ]
+      });
+      if (document.documentElement) {
+        obs.observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ['bottom-sheet-open', 'bottom-sheet-overlay-body-open', 'modal-open-body']
+        });
+      }
+      attachDynamicOverlayHosts(obs);
     } catch (_) {}
   }
 
@@ -2106,8 +2255,10 @@ object VibeScripts {
 
       if (onWatch) {
         syncEngagementPanelState();
+        syncWebOverlayState();
         ensureWatchLayoutClean();
       } else {
+        if (lastWebOverlayOpen) syncWebOverlayState();
         const lcc = document.getElementById('vibe-livechat-card');
         if (lcc) lcc.remove();
         if (skipShortsAdIfActive()) return;
@@ -2299,6 +2450,45 @@ object VibeScripts {
         return false;
       }
     },
+    closeWebOverlay: () => {
+      try {
+        const dismissTargets = document.querySelectorAll(
+          '.ytWebScrimHiddenButton, ' +
+          'c3-overlay.bottom-sheet-overlay, ' +
+          'c3-overlay.bottom-sheet-overlay-scrim, ' +
+          '.ytWebScrimHostBottomSheet, ' +
+          '.ytWebScrimDialogContainer, ' +
+          '.ytWebScrimHostModernOverlay, ' +
+          'body > c3-overlay, ' +
+          'bottom-sheet-container .close-button, ' +
+          '.dialog-container button[aria-label*="Cancel"], ' +
+          '.dialog-container button[aria-label*="Hủy"], ' +
+          '.dialog-container button[aria-label*="Close"], ' +
+          '.dialog-container button[aria-label*="Đóng"], ' +
+          '.dialog-container button[aria-label*="OK"]'
+        );
+        for (let i = 0; i < dismissTargets.length; i++) {
+          const el = dismissTargets[i];
+          if (el && el.isConnected && !el.hidden) {
+            const cs = getComputedStyle(el);
+            if (cs.display !== 'none' && cs.visibility !== 'hidden') {
+              el.click();
+              setTimeout(syncWebOverlayState, 80);
+              setTimeout(syncWebOverlayState, 240);
+              return true;
+            }
+          }
+        }
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+        setTimeout(syncWebOverlayState, 100);
+        setTimeout(syncWebOverlayState, 260);
+        return true;
+      } catch (_) {}
+      return false;
+    },
+    syncWebOverlayState: (force) => {
+      syncWebOverlayState(!!force);
+    },
     closeEngagementPanel: () => {
       try {
         const btn = document.querySelector(
@@ -2376,6 +2566,7 @@ object VibeScripts {
     bindGestures();
     startPanelObserver();
     syncEngagementPanelState();
+    syncWebOverlayState();
   }
 
   if (document.readyState === 'loading') {

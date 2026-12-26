@@ -2,6 +2,7 @@ package com.vibecode.vibetube.livechat
 
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.webkit.CookieManager
 import org.json.JSONArray
 import org.json.JSONObject
@@ -51,8 +52,18 @@ class LiveChatClient(
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val executor = Executors.newSingleThreadExecutor()
-    private val sendExecutor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread({
+            try { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) } catch (_: Exception) {}
+            r.run()
+        }, "vibe-chat-poll").apply { isDaemon = true }
+    }
+    private val sendExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread({
+            try { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) } catch (_: Exception) {}
+            r.run()
+        }, "vibe-chat-send").apply { isDaemon = true }
+    }
 
     private val sessionGen = AtomicInteger(0)
     private val isRunning = AtomicBoolean(false)
@@ -318,13 +329,14 @@ class LiveChatClient(
                         listener.onMessagesReceived(fresh, isInitialBatch = false)
                     }
                 }
-                val nextDelay = parsed.timeoutMs.coerceIn(1500L, 2800L)
+                // Keep poll cadence snappy (1.2s–1.8s) so drip-feed queue flows continuously with zero 5s freezes!
+                val nextDelay = if (fresh.isNotEmpty()) 1350L else parsed.timeoutMs.coerceIn(1400L, 2000L)
                 scheduleNextPoll(gen, nextDelay)
             } else {
-                scheduleNextPoll(gen, 3500L)
+                scheduleNextPoll(gen, 2600L)
             }
         } catch (_: Exception) {
-            scheduleNextPoll(gen, 4000L)
+            scheduleNextPoll(gen, 3000L)
         }
     }
 
@@ -740,6 +752,6 @@ class LiveChatClient(
         private const val DESKTOP_API_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private const val INITIAL_RECENT_COUNT = 12
-        private const val POLL_INTERVAL_MS = 2000L
+        private const val POLL_INTERVAL_MS = 1400L
     }
 }

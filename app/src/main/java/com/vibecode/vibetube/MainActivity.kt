@@ -57,6 +57,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.LinearSmoothScroller
 import androidx.recyclerview.widget.RecyclerView
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
@@ -94,8 +95,12 @@ class MainActivity : AppCompatActivity() {
     private var isMiniDismissed: Boolean = false
     private var behindLoaded: Boolean = false
     private var isLiveChatOpen: Boolean = false
+    private var isLiveChatYieldedForOverlay: Boolean = false
     private var liveChatVideoId: String = ""
     private var liveChatAutoScroll: Boolean = true
+    private var liveChatUserDragging: Boolean = false
+    private val liveChatQueue = ArrayDeque<LiveChatMessage>()
+    private var liveChatDripRunning: Boolean = false
     private lateinit var liveChatAdapter: LiveChatAdapter
     private lateinit var liveChatClient: LiveChatClient
     private var currentMiniScale: Float = 0.533f
@@ -115,6 +120,7 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var isVideoPlaying: Boolean = false
     @Volatile private var isEngagementPanelOpen: Boolean = false
     @Volatile private var isEngagementPanelFullscreen: Boolean = false
+    @Volatile private var isWebOverlayOpen: Boolean = false
     @Volatile private var currentVideoId: String = ""
     @Volatile private var currentVideoTitle: String = "VibeTube"
     @Volatile private var currentChannelName: String = "YouTube"
@@ -588,23 +594,151 @@ class MainActivity : AppCompatActivity() {
     // Opens in ~100–300ms, saves ~100MB RAM, zero video stutter on low-end chips.
     // =========================================================================
 
+    private val liveChatDripRunnable = object : Runnable {
+        override fun run() {
+            if (!isLiveChatOpen || isLiveChatYieldedForOverlay || liveChatQueue.isEmpty()) {
+                liveChatDripRunning = false
+                return
+            }
+
+            // Emit 1 message per tick (or 2 if burst > 40) so chat flows like a continuous 60-90fps river!
+            val burstSize = if (liveChatQueue.size > 40) 2 else 1
+            val stepBatch = ArrayList<LiveChatMessage>(burstSize)
+            repeat(burstSize) {
+                if (liveChatQueue.isNotEmpty()) stepBatch.add(liveChatQueue.removeFirst())
+            }
+            if (stepBatch.isNotEmpty()) {
+                liveChatAdapter.appendMessages(stepBatch)
+                if (liveChatAutoScroll && !liveChatUserDragging) {
+                    smoothScrollLiveChatToBottom()
+                } else {
+                    binding.btnLiveChatJump.visibility = View.VISIBLE
+                }
+            }
+
+            if (liveChatQueue.isNotEmpty()) {
+                // Spread remaining queued messages evenly across ~1.4s poll window -> zero freezes, zero teleports!
+                val intervalMs = (1450L / liveChatQueue.size.coerceAtLeast(1)).coerceIn(85L, 260L)
+                uiHandler.postDelayed(this, intervalMs)
+            } else {
+                liveChatDripRunning = false
+            }
+        }
+    }
+
+    private fun startLiveChatDripIfNeeded() {
+        if (liveChatDripRunning || liveChatQueue.isEmpty() || !isLiveChatOpen || isLiveChatYieldedForOverlay) return
+        liveChatDripRunning = true
+        uiHandler.post(liveChatDripRunnable)
+    }
+
+    private val restoreLiveChatAfterOverlayRunnable = Runnable {
+        if (isLiveChatOpen && isLiveChatYieldedForOverlay && !isWebOverlayOpen &&
+            !isMinimized && !isInPictureInPictureMode && customFullscreenView == null
+        ) {
+            isLiveChatYieldedForOverlay = false
+            // Drain any older queued backlog accumulated while user was in Video Settings
+            // so Live Chat returns immediately up-to-date with zero stutter!
+            if (liveChatQueue.size > 6) {
+                val drainCount = liveChatQueue.size - 5
+                val backlog = ArrayList<LiveChatMessage>(drainCount)
+                repeat(drainCount) {
+                    if (liveChatQueue.isNotEmpty()) backlog.add(liveChatQueue.removeFirst())
+                }
+                if (backlog.isNotEmpty()) {
+                    liveChatAdapter.appendMessages(backlog)
+                    if (liveChatAutoScroll && !liveChatUserDragging) {
+                        val count = liveChatAdapter.itemCount
+                        if (count > 0) binding.rvLiveChat.scrollToPosition(count - 1)
+                    } else {
+                        binding.btnLiveChatJump.visibility = View.VISIBLE
+                    }
+                }
+            }
+            binding.liveChatPanel.animate().cancel()
+            binding.liveChatPanel.alpha = 0f
+            binding.liveChatPanel.visibility = View.VISIBLE
+            binding.liveChatPanel.animate().alpha(1f).setDuration(130L).start()
+            startLiveChatDripIfNeeded()
+        }
+    }
+
+    private fun handleWebOverlayState(open: Boolean) {
+        isWebOverlayOpen = open
+        if (open) {
+            canDragVideo = false
+            uiHandler.removeCallbacks(restoreLiveChatAfterOverlayRunnable)
+            if (isLiveChatOpen && !isLiveChatYieldedForOverlay) {
+                isLiveChatYieldedForOverlay = true
+                hideSoftKeyboard()
+                stopLiveChatDrip(clearQueue = false)
+                binding.liveChatPanel.animate().cancel()
+                binding.liveChatPanel.visibility = View.GONE
+            }
+        } else {
+            if (isLiveChatOpen && isLiveChatYieldedForOverlay) {
+                // Short 280ms grace period avoids flicker when switching Settings -> Quality -> Advanced sheets!
+                uiHandler.removeCallbacks(restoreLiveChatAfterOverlayRunnable)
+                uiHandler.postDelayed(restoreLiveChatAfterOverlayRunnable, 280L)
+            }
+        }
+    }
+
+    private fun stopLiveChatDrip(clearQueue: Boolean) {
+        liveChatDripRunning = false
+        uiHandler.removeCallbacks(liveChatDripRunnable)
+        if (clearQueue) liveChatQueue.clear()
+    }
+
+    private fun smoothScrollLiveChatToBottom() {
+        val count = liveChatAdapter.itemCount
+        if (count <= 0) return
+        val lm = binding.rvLiveChat.layoutManager as? LinearLayoutManager ?: return
+        val lastVisible = lm.findLastVisibleItemPosition()
+        // If far behind (e.g. jump button), snap directly; if 1-4 rows away, glide smoothly in ~105ms!
+        if (lastVisible < count - 5) {
+            binding.rvLiveChat.scrollToPosition(count - 1)
+        } else {
+            val scroller = object : LinearSmoothScroller(this) {
+                override fun getVerticalSnapPreference(): Int = SNAP_TO_END
+                override fun calculateTimeForScrolling(dx: Int): Int = 105
+            }
+            scroller.targetPosition = count - 1
+            lm.startSmoothScroll(scroller)
+        }
+    }
+
     private fun setupLiveChatControls() {
         liveChatAdapter = LiveChatAdapter()
         val lm = LinearLayoutManager(this).apply { stackFromEnd = true }
         binding.rvLiveChat.layoutManager = lm
         binding.rvLiveChat.adapter = liveChatAdapter
         binding.rvLiveChat.itemAnimator = null // Zero animation overhead on busy 40K-viewer streams
+        binding.rvLiveChat.setHasFixedSize(true)
+        binding.rvLiveChat.setItemViewCacheSize(20)
 
         binding.rvLiveChat.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
-                val atBottom = !rv.canScrollVertically(1)
-                liveChatAutoScroll = atBottom
-                if (atBottom) binding.btnLiveChatJump.visibility = View.GONE
+            override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
+                when (newState) {
+                    RecyclerView.SCROLL_STATE_DRAGGING -> {
+                        liveChatUserDragging = true
+                    }
+                    RecyclerView.SCROLL_STATE_IDLE -> {
+                        if (liveChatUserDragging) {
+                            liveChatUserDragging = false
+                            val atBottom = !rv.canScrollVertically(1)
+                            liveChatAutoScroll = atBottom
+                            if (atBottom) binding.btnLiveChatJump.visibility = View.GONE
+                            else binding.btnLiveChatJump.visibility = View.VISIBLE
+                        }
+                    }
+                }
             }
         })
 
         binding.btnLiveChatJump.setOnClickListener {
             liveChatAutoScroll = true
+            liveChatUserDragging = false
             binding.btnLiveChatJump.visibility = View.GONE
             val count = liveChatAdapter.itemCount
             if (count > 0) binding.rvLiveChat.scrollToPosition(count - 1)
@@ -615,8 +749,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnLiveChatMode.setOnClickListener {
+            stopLiveChatDrip(clearQueue = true)
             liveChatAdapter.clear()
             liveChatAutoScroll = true
+            liveChatUserDragging = false
             binding.btnLiveChatJump.visibility = View.GONE
             liveChatClient.toggleChatMode()
         }
@@ -664,19 +800,28 @@ class MainActivity : AppCompatActivity() {
                 binding.tvLiveChatStatus.visibility = View.GONE
                 binding.liveChatSpinner.visibility = View.GONE
                 if (isInitialBatch) {
+                    stopLiveChatDrip(clearQueue = true)
+                    for (m in newMessages) ChatImageCache.preloadMessage(m)
                     liveChatAdapter.replaceAll(newMessages)
                     liveChatAutoScroll = true
+                    liveChatUserDragging = false
                     binding.btnLiveChatJump.visibility = View.GONE
                     val count = liveChatAdapter.itemCount
                     if (count > 0) binding.rvLiveChat.scrollToPosition(count - 1)
                 } else {
-                    liveChatAdapter.appendMessages(newMessages)
-                    if (liveChatAutoScroll) {
-                        val count = liveChatAdapter.itemCount
-                        if (count > 0) binding.rvLiveChat.scrollToPosition(count - 1)
-                    } else {
-                        binding.btnLiveChatJump.visibility = View.VISIBLE
+                    // Queue messages & preload their avatars/emojis in background BEFORE dripping onto screen!
+                    for (m in newMessages) {
+                        liveChatQueue.addLast(m)
                     }
+                    // Keep queue fresh on ultra-busy 40K+ streams (never fall behind real time)
+                    while (liveChatQueue.size > 65) {
+                        liveChatQueue.removeFirst()
+                    }
+                    val preloadCount = minOf(liveChatQueue.size, 14)
+                    for (i in 0 until preloadCount) {
+                        ChatImageCache.preloadMessage(liveChatQueue[i])
+                    }
+                    startLiveChatDripIfNeeded()
                 }
             }
 
@@ -685,6 +830,7 @@ class MainActivity : AppCompatActivity() {
                 if (success) {
                     binding.etLiveChatInput.setText("")
                     liveChatAutoScroll = true
+                    liveChatUserDragging = false
                     binding.btnLiveChatJump.visibility = View.GONE
                 } else if (!errorMessage.isNullOrBlank()) {
                     Toast.makeText(this@MainActivity, errorMessage, Toast.LENGTH_SHORT).show()
@@ -712,9 +858,13 @@ class MainActivity : AppCompatActivity() {
             binding.liveChatPanel.layoutParams = lp
         }
 
+        uiHandler.removeCallbacks(restoreLiveChatAfterOverlayRunnable)
         isLiveChatOpen = true
+        isLiveChatYieldedForOverlay = false
         liveChatVideoId = videoId
         liveChatAutoScroll = true
+        liveChatUserDragging = false
+        stopLiveChatDrip(clearQueue = true)
         binding.btnLiveChatJump.visibility = View.GONE
         liveChatAdapter.clear()
         liveChatClient.start(videoId)
@@ -726,9 +876,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun closeLiveChat(unload: Boolean) {
-        if (!isLiveChatOpen && !unload) return
+        uiHandler.removeCallbacks(restoreLiveChatAfterOverlayRunnable)
+        if (!isLiveChatOpen && !isLiveChatYieldedForOverlay && !unload) return
         isLiveChatOpen = false
+        isLiveChatYieldedForOverlay = false
+        liveChatUserDragging = false
         hideSoftKeyboard()
+        stopLiveChatDrip(clearQueue = true)
         liveChatClient.stop()
         binding.liveChatPanel.animate().cancel()
         binding.liveChatPanel.visibility = View.GONE
@@ -747,7 +901,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (isOnWatchRoute && !isMinimized && !isInPictureInPictureMode &&
-            customFullscreenView == null && !isEngagementPanelFullscreen
+            customFullscreenView == null && !isEngagementPanelFullscreen && !isWebOverlayOpen
         ) {
             val rootW = binding.rootContainer.width
             val rootH = binding.rootContainer.height
@@ -1073,6 +1227,7 @@ class MainActivity : AppCompatActivity() {
         isVideoPlaying = false
         isEngagementPanelOpen = false
         isEngagementPanelFullscreen = false
+        isWebOverlayOpen = false
         currentVideoId = ""
         closeLiveChat(unload = true)
 
@@ -1147,6 +1302,7 @@ class MainActivity : AppCompatActivity() {
         isOnShortsRoute = isShorts
         isEngagementPanelOpen = false
         isEngagementPanelFullscreen = false
+        isWebOverlayOpen = false
         closeLiveChat(unload = true)
         if (!incomingVid.isNullOrBlank()) currentVideoId = incomingVid
         restoreMainCardFullScreen(forWatch = isOnWatchRoute)
@@ -1287,6 +1443,9 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 when {
                     customFullscreenView != null -> exitCustomFullscreen()
+                    isOnWatchRoute && !isMinimized && !isMiniDismissed && isWebOverlayOpen -> {
+                        binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.closeWebOverlay();", null)
+                    }
                     isLiveChatOpen -> closeLiveChat(unload = false)
                     isOnWatchRoute && !isMinimized && !isMiniDismissed && isEngagementPanelOpen -> {
                         binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.closeEngagementPanel();", null)
@@ -1533,6 +1692,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (isLiveChatOpen && liveChatVideoId.isNotBlank()) {
             liveChatClient.start(liveChatVideoId)
+            binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.syncWebOverlayState(true);", null)
         }
     }
 
@@ -1540,6 +1700,7 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         prefs.flushBlockedAds()
         if (isLiveChatOpen && !isInPictureInPictureMode) {
+            stopLiveChatDrip(clearQueue = true)
             liveChatClient.stop()
         }
         if (isInPictureInPictureMode || (prefs.backgroundPlayEnabled && hasActiveVideo)) {
@@ -1981,12 +2142,18 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun onWebOverlayState(open: Boolean) {
+            runOnUiThread { handleWebOverlayState(open) }
+        }
+
+        @JavascriptInterface
         fun onRouteChanged(onWatch: Boolean, onShorts: Boolean, justEnteredWatch: Boolean) {
             isOnWatchRoute = onWatch
             isOnShortsRoute = onShorts
             if (!onWatch || justEnteredWatch) {
                 isEngagementPanelOpen = false
                 isEngagementPanelFullscreen = false
+                isWebOverlayOpen = false
                 runOnUiThread { closeLiveChat(unload = true) }
             }
             runOnUiThread {
