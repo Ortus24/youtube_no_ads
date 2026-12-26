@@ -69,6 +69,7 @@ import com.vibecode.vibetube.data.AppPreferences
 import com.vibecode.vibetube.databinding.ActivityMainBinding
 import com.vibecode.vibetube.databinding.BottomSheetSettingsBinding
 import com.vibecode.vibetube.databinding.BottomSheetSleepTimerBinding
+import com.vibecode.vibetube.livechat.ChatImageCache
 import com.vibecode.vibetube.livechat.LiveChatAdapter
 import com.vibecode.vibetube.livechat.LiveChatClient
 import com.vibecode.vibetube.livechat.LiveChatMessage
@@ -646,11 +647,17 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            override fun onModeReady(isLiveMode: Boolean, canToggleMode: Boolean, canSend: Boolean) {
+            override fun onModeReady(isLiveMode: Boolean, canToggleMode: Boolean, canSend: Boolean, viewerCountText: String) {
                 binding.btnLiveChatMode.visibility = if (canToggleMode) View.VISIBLE else View.GONE
                 binding.btnLiveChatMode.text = getString(
                     if (isLiveMode) R.string.live_chat_mode_live else R.string.live_chat_mode_top
                 )
+                val modeLabel = getString(if (isLiveMode) R.string.live_chat_sub_live else R.string.live_chat_sub_top)
+                binding.tvLiveChatSubtitle.text = if (viewerCountText.isNotBlank()) {
+                    "$modeLabel · $viewerCountText đang xem"
+                } else {
+                    modeLabel
+                }
             }
 
             override fun onMessagesReceived(newMessages: List<LiveChatMessage>, isInitialBatch: Boolean) {
@@ -1545,6 +1552,7 @@ class MainActivity : AppCompatActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_BACKGROUND) {
+            ChatImageCache.clearMemory()
             if (!isLiveChatOpen && liveChatVideoId.isNotEmpty()) {
                 closeLiveChat(unload = true)
             }

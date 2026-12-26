@@ -17,28 +17,35 @@ import java.util.concurrent.atomic.AtomicInteger
 
 enum class ChatRole { NORMAL, MEMBER, MODERATOR, OWNER }
 
+sealed class ChatSegment {
+    data class Text(val text: String) : ChatSegment()
+    data class Emoji(val fallback: String, val imageUrl: String) : ChatSegment()
+}
+
 data class LiveChatMessage(
     val id: String,
     val author: String,
-    val text: String,
+    val authorPhotoUrl: String = "",
+    val segments: List<ChatSegment>,
     val role: ChatRole = ChatRole.NORMAL,
-    val badgeLabel: String = "",
+    val isVerified: Boolean = false,
+    val badgeIconUrls: List<String> = emptyList(),
     val amountText: String = "",
     val isMembership: Boolean = false
 )
 
 /**
  * Zero-WebView Native YouTube Live Chat client powered directly by YouTube InnerTube JSON API.
- * - Opens in ~100–300ms (zero 3MB desktop Polymer JS, ~100MB RAM saved vs embedded WebView)
+ * - Opens in ~100-300ms (zero 3MB desktop Polymer JS, ~100MB RAM saved vs embedded WebView)
+ * - Extracts avatars (authorPhoto), member/mod/verified badges, custom YouTube emojis & viewer count
  * - Uses existing CookieManager login cookies + SAPISIDHASH so signed-in users can send messages
- * - Automatically selects "Live chat" (all real-time messages) and supports Top Chat toggle
  */
 class LiveChatClient(
     private val listener: Listener
 ) {
     interface Listener {
         fun onStatusChanged(loading: Boolean, statusText: String?)
-        fun onModeReady(isLiveMode: Boolean, canToggleMode: Boolean, canSend: Boolean)
+        fun onModeReady(isLiveMode: Boolean, canToggleMode: Boolean, canSend: Boolean, viewerCountText: String)
         fun onMessagesReceived(newMessages: List<LiveChatMessage>, isInitialBatch: Boolean)
         fun onSendResult(success: Boolean, errorMessage: String?)
     }
@@ -56,10 +63,12 @@ class LiveChatClient(
     @Volatile private var liveChatReloadCont: String? = null
     @Volatile private var sendParams: String? = null
     @Volatile private var isLiveMode: Boolean = true
+    @Volatile private var currentViewerCount: String = ""
 
     // Prefetched initial continuation for the currently open livestream -> makes tapping "Mở chat" instant!
     @Volatile private var prefetchedVideoId: String = ""
     @Volatile private var prefetchedCont: String? = null
+    @Volatile private var prefetchedViewers: String = ""
 
     private val seenIds = LinkedHashSet<String>()
 
@@ -67,10 +76,11 @@ class LiveChatClient(
         if (videoId.isBlank() || videoId == prefetchedVideoId) return
         executor.execute {
             try {
-                val cont = fetchInitialContinuation(videoId)
+                val (cont, viewers) = fetchInitialInfo(videoId)
                 if (!cont.isNullOrBlank()) {
                     prefetchedVideoId = videoId
                     prefetchedCont = cont
+                    prefetchedViewers = viewers
                 }
             } catch (_: Exception) {}
         }
@@ -86,6 +96,7 @@ class LiveChatClient(
         liveChatReloadCont = null
         sendParams = null
         isLiveMode = true
+        currentViewerCount = ""
         synchronized(seenIds) { seenIds.clear() }
 
         postStatus(loading = true, statusText = "Đang kết nối trò chuyện trực tiếp...")
@@ -93,15 +104,18 @@ class LiveChatClient(
         executor.execute {
             if (gen != sessionGen.get() || !isRunning.get()) return@execute
             try {
-                // Step 1: Use prefetched token if ready, otherwise fetch /youtubei/v1/next
-                val cont0 = if (prefetchedVideoId == videoId && !prefetchedCont.isNullOrBlank()) {
-                    prefetchedCont
+                val (cont0, viewers) = if (prefetchedVideoId == videoId && !prefetchedCont.isNullOrBlank()) {
+                    prefetchedCont to prefetchedViewers
                 } else {
-                    fetchInitialContinuation(videoId)?.also {
-                        prefetchedVideoId = videoId
-                        prefetchedCont = it
+                    fetchInitialInfo(videoId).also { (c, v) ->
+                        if (!c.isNullOrBlank()) {
+                            prefetchedVideoId = videoId
+                            prefetchedCont = c
+                            prefetchedViewers = v
+                        }
                     }
                 }
+                currentViewerCount = viewers
 
                 if (gen != sessionGen.get() || !isRunning.get()) return@execute
                 if (cont0.isNullOrBlank()) {
@@ -109,7 +123,6 @@ class LiveChatClient(
                     return@execute
                 }
 
-                // Step 2: Initial get_live_chat to discover real "Live chat" (all messages) token + sendParams
                 val firstResp = postInnerTube("/youtubei/v1/live_chat/get_live_chat?prettyPrint=false", JSONObject().apply {
                     put("context", buildContext())
                     put("continuation", cont0)
@@ -151,9 +164,10 @@ class LiveChatClient(
 
                 val canToggle = !topChatReloadCont.isNullOrBlank() && !liveChatReloadCont.isNullOrBlank()
                 val canSend = !sendParams.isNullOrBlank() && hasAuthCookie()
+                val vc = currentViewerCount
                 mainHandler.post {
                     if (gen != sessionGen.get() || !isRunning.get()) return@post
-                    listener.onModeReady(isLiveMode, canToggle, canSend)
+                    listener.onModeReady(isLiveMode, canToggle, canSend, vc)
                     listener.onStatusChanged(
                         loading = false,
                         statusText = if (recent.isEmpty()) "Chưa có tin nhắn mới. Tin nhắn trực tiếp sẽ hiện tại đây." else null
@@ -198,9 +212,10 @@ class LiveChatClient(
 
                 val canToggle = !topChatReloadCont.isNullOrBlank() && !liveChatReloadCont.isNullOrBlank()
                 val canSend = !sendParams.isNullOrBlank() && hasAuthCookie()
+                val vc = currentViewerCount
                 mainHandler.post {
                     if (gen != sessionGen.get() || !isRunning.get()) return@post
-                    listener.onModeReady(isLiveMode, canToggle, canSend)
+                    listener.onModeReady(isLiveMode, canToggle, canSend, vc)
                     listener.onStatusChanged(loading = false, statusText = if (recent.isEmpty()) "Đang chờ tin nhắn mới..." else null)
                     listener.onMessagesReceived(recent, isInitialBatch = true)
                 }
@@ -242,7 +257,6 @@ class LiveChatClient(
                     mainHandler.post { listener.onSendResult(false, "Không gửi được tin nhắn, thử lại sau") }
                     return@execute
                 }
-                // Parse echoed message action from send_message response for instant local feedback
                 val echoed = parseActions(resp.optJSONArray("actions"))
                 val fresh = filterNewMessages(echoed)
                 mainHandler.post {
@@ -344,25 +358,51 @@ class LiveChatClient(
         mainHandler.post { listener.onStatusChanged(loading, statusText) }
     }
 
-    private fun fetchInitialContinuation(videoId: String): String? {
+    private fun fetchInitialInfo(videoId: String): Pair<String?, String> {
         val resp = postInnerTube("/youtubei/v1/next?prettyPrint=false", JSONObject().apply {
             put("context", buildContext())
             put("videoId", videoId)
-        }) ?: return null
+        }) ?: return (null to "")
 
-        val lcr = resp.optJSONObject("contents")
-            ?.optJSONObject("twoColumnWatchNextResults")
-            ?.optJSONObject("conversationBar")
-            ?.optJSONObject("liveChatRenderer")
-            ?: return null
-
-        val conts = lcr.optJSONArray("continuations") ?: return null
-        for (i in 0 until conts.length()) {
-            val c = conts.optJSONObject(i) ?: continue
-            val token = c.optJSONObject("reloadContinuationData")?.optString("continuation")
-            if (!token.isNullOrBlank()) return token
+        val twoCol = resp.optJSONObject("contents")?.optJSONObject("twoColumnWatchNextResults")
+        val lcr = twoCol?.optJSONObject("conversationBar")?.optJSONObject("liveChatRenderer")
+        var token: String? = null
+        val conts = lcr?.optJSONArray("continuations")
+        if (conts != null) {
+            for (i in 0 until conts.length()) {
+                val c = conts.optJSONObject(i) ?: continue
+                val t = c.optJSONObject("reloadContinuationData")?.optString("continuation")
+                if (!t.isNullOrBlank()) {
+                    token = t
+                    break
+                }
+            }
         }
-        return null
+
+        // Extract compact live viewer count (e.g. "14 N" / "9.2K") for official YouTube-style header subtitle
+        var viewers = ""
+        try {
+            val results = twoCol?.optJSONObject("results")?.optJSONObject("results")?.optJSONArray("contents")
+            if (results != null) {
+                for (i in 0 until results.length()) {
+                    val primary = results.optJSONObject(i)?.optJSONObject("videoPrimaryInfoRenderer") ?: continue
+                    val vcObj = primary.optJSONObject("viewCount")?.optJSONObject("videoViewCountRenderer")
+                    val raw = extractPlainText(vcObj?.optJSONObject("shortViewCount"))
+                        .ifBlank { extractPlainText(vcObj?.optJSONObject("viewCount")) }
+                    if (raw.isNotBlank()) {
+                        viewers = raw
+                            .replace("người đang xem", "", ignoreCase = true)
+                            .replace("đang xem", "", ignoreCase = true)
+                            .replace("watching now", "", ignoreCase = true)
+                            .replace("watching", "", ignoreCase = true)
+                            .trim()
+                        break
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        return token to viewers
     }
 
     private data class ParsedChatResponse(
@@ -386,9 +426,8 @@ class LiveChatClient(
         if (conts != null) {
             for (i in 0 until conts.length()) {
                 val c = conts.optJSONObject(i) ?: continue
-                val inv = c.optJSONObject("invalidationContinuationData")
-                val timed = c.optJSONObject("timedContinuationData")
-                val data = inv ?: timed
+                val data = c.optJSONObject("invalidationContinuationData")
+                    ?: c.optJSONObject("timedContinuationData")
                 if (data != null) {
                     val token = data.optString("continuation", "")
                     if (token.isNotBlank()) {
@@ -436,6 +475,15 @@ class LiveChatClient(
         return ParsedChatResponse(messages, nextCont, timeoutMs, topCont, liveCont, params)
     }
 
+    private fun pickThumbUrl(photoObj: JSONObject?, preferSecond: Boolean = true): String {
+        val arr = photoObj?.optJSONArray("thumbnails") ?: return ""
+        if (arr.length() == 0) return ""
+        val idx = if (preferSecond && arr.length() >= 2) 1 else 0
+        return arr.optJSONObject(idx)?.optString("url", "")
+            ?.takeIf { it.isNotBlank() }
+            ?: arr.optJSONObject(0)?.optString("url", "").orEmpty()
+    }
+
     private fun parseActions(actions: JSONArray?): List<LiveChatMessage> {
         if (actions == null || actions.length() == 0) return emptyList()
         val list = ArrayList<LiveChatMessage>()
@@ -446,80 +494,150 @@ class LiveChatClient(
             item.optJSONObject("liveChatTextMessageRenderer")?.let { r ->
                 val id = r.optString("id", "").ifBlank { "txt_${i}_${System.nanoTime()}" }
                 val author = r.optJSONObject("authorName")?.optString("simpleText", "") ?: ""
-                val text = extractRunsText(r.optJSONObject("message"))
-                if (author.isNotBlank() && text.isNotBlank()) {
-                    val (role, badge) = extractRole(r.optJSONArray("authorBadges"))
-                    list.add(LiveChatMessage(id, author, text, role, badge))
+                val photoUrl = pickThumbUrl(r.optJSONObject("authorPhoto"), preferSecond = true)
+                val segs = extractSegments(r.optJSONObject("message"))
+                if (author.isNotBlank() && segs.isNotEmpty()) {
+                    val badgeInfo = extractBadges(r.optJSONArray("authorBadges"))
+                    list.add(
+                        LiveChatMessage(
+                            id = id,
+                            author = author,
+                            authorPhotoUrl = photoUrl,
+                            segments = segs,
+                            role = badgeInfo.role,
+                            isVerified = badgeInfo.isVerified,
+                            badgeIconUrls = badgeInfo.iconUrls
+                        )
+                    )
                 }
             }
 
             item.optJSONObject("liveChatPaidMessageRenderer")?.let { r ->
                 val id = r.optString("id", "").ifBlank { "paid_${i}_${System.nanoTime()}" }
                 val author = r.optJSONObject("authorName")?.optString("simpleText", "") ?: ""
+                val photoUrl = pickThumbUrl(r.optJSONObject("authorPhoto"), preferSecond = true)
                 val amount = r.optJSONObject("purchaseAmountText")?.optString("simpleText", "") ?: ""
-                val text = extractRunsText(r.optJSONObject("message"))
+                val segs = extractSegments(r.optJSONObject("message")).ifEmpty {
+                    listOf(ChatSegment.Text("đã gửi Super Chat"))
+                }
                 if (author.isNotBlank()) {
-                    list.add(LiveChatMessage(id, author, text.ifBlank { "đã gửi Super Chat" }, ChatRole.OWNER, amount, amountText = amount))
+                    list.add(
+                        LiveChatMessage(
+                            id = id,
+                            author = author,
+                            authorPhotoUrl = photoUrl,
+                            segments = segs,
+                            role = ChatRole.OWNER,
+                            amountText = amount
+                        )
+                    )
                 }
             }
 
             item.optJSONObject("liveChatMembershipItemRenderer")?.let { r ->
                 val id = r.optString("id", "").ifBlank { "mem_${i}_${System.nanoTime()}" }
                 val author = r.optJSONObject("authorName")?.optString("simpleText", "") ?: ""
-                val sub = extractRunsText(r.optJSONObject("headerSubtext")).ifBlank { "đã trở thành hội viên!" }
+                val photoUrl = pickThumbUrl(r.optJSONObject("authorPhoto"), preferSecond = true)
+                val segs = extractSegments(r.optJSONObject("headerSubtext")).ifEmpty {
+                    listOf(ChatSegment.Text("đã trở thành hội viên!"))
+                }
+                val badgeInfo = extractBadges(r.optJSONArray("authorBadges"))
                 if (author.isNotBlank()) {
-                    list.add(LiveChatMessage(id, author, sub, ChatRole.MEMBER, isMembership = true))
+                    list.add(
+                        LiveChatMessage(
+                            id = id,
+                            author = author,
+                            authorPhotoUrl = photoUrl,
+                            segments = segs,
+                            role = ChatRole.MEMBER,
+                            badgeIconUrls = badgeInfo.iconUrls,
+                            isMembership = true
+                        )
+                    )
                 }
             }
         }
         return list
     }
 
-    private fun extractRole(badges: JSONArray?): Pair<ChatRole, String> {
-        if (badges == null) return ChatRole.NORMAL to ""
+    private data class BadgeInfo(
+        val role: ChatRole,
+        val isVerified: Boolean,
+        val iconUrls: List<String>
+    )
+
+    private fun extractBadges(badges: JSONArray?): BadgeInfo {
+        if (badges == null || badges.length() == 0) return BadgeInfo(ChatRole.NORMAL, false, emptyList())
         var role = ChatRole.NORMAL
-        var label = ""
+        var verified = false
+        val icons = ArrayList<String>()
         for (i in 0 until badges.length()) {
             val b = badges.optJSONObject(i)?.optJSONObject("liveChatAuthorBadgeRenderer") ?: continue
             val iconType = b.optJSONObject("icon")?.optString("iconType", "") ?: ""
-            when {
-                iconType == "OWNER" -> return ChatRole.OWNER to "Chủ kênh"
-                iconType == "MODERATOR" -> {
-                    role = ChatRole.MODERATOR
-                    label = "Mod"
-                }
-                b.has("customThumbnail") && role == ChatRole.NORMAL -> {
-                    role = ChatRole.MEMBER
-                }
+            when (iconType) {
+                "OWNER" -> role = ChatRole.OWNER
+                "MODERATOR" -> if (role != ChatRole.OWNER) role = ChatRole.MODERATOR
+                "VERIFIED" -> verified = true
+            }
+            val thumbUrl = pickThumbUrl(b.optJSONObject("customThumbnail"), preferSecond = false)
+            if (thumbUrl.isNotBlank()) {
+                icons.add(thumbUrl)
+                if (role == ChatRole.NORMAL) role = ChatRole.MEMBER
             }
         }
-        return role to label
+        return BadgeInfo(role, verified, icons)
     }
 
-    private fun extractRunsText(obj: JSONObject?): String {
+    private fun extractPlainText(obj: JSONObject?): String {
         if (obj == null) return ""
         val simple = obj.optString("simpleText", "")
         if (simple.isNotBlank()) return simple
         val runs = obj.optJSONArray("runs") ?: return ""
         val sb = StringBuilder()
         for (i in 0 until runs.length()) {
+            sb.append(runs.optJSONObject(i)?.optString("text", "").orEmpty())
+        }
+        return sb.toString().trim()
+    }
+
+    private fun extractSegments(obj: JSONObject?): List<ChatSegment> {
+        if (obj == null) return emptyList()
+        val simple = obj.optString("simpleText", "")
+        if (simple.isNotBlank()) return listOf(ChatSegment.Text(simple))
+        val runs = obj.optJSONArray("runs") ?: return emptyList()
+        val out = ArrayList<ChatSegment>()
+        for (i in 0 until runs.length()) {
             val run = runs.optJSONObject(i) ?: continue
             val txt = run.optString("text", "")
             if (txt.isNotEmpty()) {
-                sb.append(txt)
-            } else {
-                val emoji = run.optJSONObject("emoji") ?: continue
-                val isCustom = emoji.optBoolean("isCustomEmoji", false)
-                val emojiId = emoji.optString("emojiId", "")
-                if (!isCustom && emojiId.isNotBlank() && !emojiId.startsWith("UC")) {
-                    sb.append(emojiId)
-                } else {
-                    val shortcut = emoji.optJSONArray("shortcuts")?.optString(0, "") ?: ""
-                    if (shortcut.isNotBlank()) sb.append(shortcut)
-                }
+                out.add(ChatSegment.Text(txt))
+                continue
+            }
+            val emoji = run.optJSONObject("emoji") ?: continue
+            val isCustom = emoji.optBoolean("isCustomEmoji", false)
+            val emojiId = emoji.optString("emojiId", "")
+            val shortcut = emoji.optJSONArray("shortcuts")?.optString(0, "").orEmpty()
+            val imgUrl = pickThumbUrl(emoji.optJSONObject("image"), preferSecond = false)
+
+            // Standard Unicode emoji (e.g. "😂", "🔥") renders natively;
+            // YouTube Live emojis (":face-blue-smiling:") & Channel stickers render inline via PNG!
+            val isNativeUnicode = !isCustom &&
+                emojiId.isNotBlank() &&
+                !emojiId.startsWith("UC") &&
+                !emojiId.startsWith(":") &&
+                !emojiId.contains("/") &&
+                emojiId.length <= 8 &&
+                !emojiId.all { it.code < 128 }
+
+            if (isNativeUnicode) {
+                out.add(ChatSegment.Text(emojiId))
+            } else if (imgUrl.isNotBlank()) {
+                out.add(ChatSegment.Emoji(fallback = shortcut.ifBlank { " " }, imageUrl = imgUrl))
+            } else if (shortcut.isNotBlank()) {
+                out.add(ChatSegment.Text(shortcut))
             }
         }
-        return sb.toString().trim()
+        return out
     }
 
     private fun buildContext(): JSONObject {
