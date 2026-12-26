@@ -18,6 +18,9 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
@@ -46,6 +49,7 @@ import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -96,7 +100,11 @@ class MainActivity : AppCompatActivity() {
     private var behindLoaded: Boolean = false
     private var isLiveChatOpen: Boolean = false
     private var isLiveChatYieldedForOverlay: Boolean = false
+    private var isLiveChatStylePanelOpen: Boolean = false
     private var liveChatVideoId: String = ""
+    private val knownLiveVideoIds = HashSet<String>()
+    private var lastLayoutW: Int = 0
+    private var lastLayoutH: Int = 0
     private var liveChatAutoScroll: Boolean = true
     private var liveChatUserDragging: Boolean = false
     private val liveChatQueue = ArrayDeque<LiveChatMessage>()
@@ -402,7 +410,6 @@ class MainActivity : AppCompatActivity() {
                     callback?.onCustomViewHidden()
                     return
                 }
-                closeLiveChat(unload = false)
                 customFullscreenView = view
                 customViewCallback = callback
                 binding.fullscreenContainer.visibility = View.VISIBLE
@@ -416,6 +423,10 @@ class MainActivity : AppCompatActivity() {
                 )
                 hideSystemBars()
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                binding.rootContainer.post {
+                    applyLiveChatLayout()
+                    updateFullscreenChatToggleVisibility()
+                }
             }
 
             override fun onHideCustomView() {
@@ -634,7 +645,7 @@ class MainActivity : AppCompatActivity() {
 
     private val restoreLiveChatAfterOverlayRunnable = Runnable {
         if (isLiveChatOpen && isLiveChatYieldedForOverlay && !isWebOverlayOpen &&
-            !isMinimized && !isInPictureInPictureMode && customFullscreenView == null
+            !isMinimized && !isInPictureInPictureMode
         ) {
             isLiveChatYieldedForOverlay = false
             // Drain any older queued backlog accumulated while user was in Video Settings
@@ -655,6 +666,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+            applyLiveChatLayout()
             binding.liveChatPanel.animate().cancel()
             binding.liveChatPanel.alpha = 0f
             binding.liveChatPanel.visibility = View.VISIBLE
@@ -670,8 +682,10 @@ class MainActivity : AppCompatActivity() {
             uiHandler.removeCallbacks(restoreLiveChatAfterOverlayRunnable)
             if (isLiveChatOpen && !isLiveChatYieldedForOverlay) {
                 isLiveChatYieldedForOverlay = true
+                hideLiveChatStylePanel()
                 hideSoftKeyboard()
                 stopLiveChatDrip(clearQueue = false)
+                resetVideoSplitMargins()
                 binding.liveChatPanel.animate().cancel()
                 binding.liveChatPanel.visibility = View.GONE
             }
@@ -747,6 +761,12 @@ class MainActivity : AppCompatActivity() {
         binding.btnLiveChatClose.setOnClickListener {
             closeLiveChat(unload = false)
         }
+
+        binding.btnLiveChatStyle.setOnClickListener {
+            if (isLiveChatStylePanelOpen) hideLiveChatStylePanel() else showLiveChatStylePanel()
+        }
+
+        setupLandscapeLiveChatStyleControls()
 
         binding.btnLiveChatMode.setOnClickListener {
             stopLiveChatDrip(clearQueue = true)
@@ -845,30 +865,501 @@ class MainActivity : AppCompatActivity() {
             imm.hideSoftInputFromWindow(binding.etLiveChatInput.windowToken, 0)
             binding.etLiveChatInput.clearFocus()
         } catch (_: Exception) {}
+        if (customFullscreenView != null && !isInPictureInPictureMode) {
+            hideSystemBars()
+        }
+    }
+
+    private fun isLandscapeWatchMode(): Boolean {
+        if (isInPictureInPictureMode) return false
+        if (customFullscreenView != null) return true
+        val rootW = binding.rootContainer.width
+        val rootH = binding.rootContainer.height
+        val isWide = if (rootW > 0 && rootH > 0) rootW > rootH
+            else resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        return isOnWatchRoute && !isMinimized && !isMiniDismissed && isWide
+    }
+
+    private fun activeLiveVideoId(): String {
+        val cur = currentVideoId.ifBlank { extractVideoId(binding.webView.url) ?: "" }
+        if (cur.isNotBlank() && knownLiveVideoIds.contains(cur)) return cur
+        if (liveChatVideoId.isNotBlank() && (cur.isBlank() || cur == liveChatVideoId)) return liveChatVideoId
+        return ""
+    }
+
+    private fun updateFullscreenChatToggleVisibility() {
+        val show = isLandscapeWatchMode() &&
+            !isLiveChatOpen &&
+            !isMinimized &&
+            !isInPictureInPictureMode &&
+            activeLiveVideoId().isNotBlank()
+        binding.btnFullscreenChatToggle.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    private fun showLiveChatStylePanel() {
+        if (!isLandscapeWatchMode()) return
+        isLiveChatStylePanelOpen = true
+        syncLiveChatStylePanelUi()
+        binding.liveChatStylePanel.visibility = View.VISIBLE
+        binding.btnLiveChatStyle.setColorFilter(Color.parseColor("#FF0033"))
+    }
+
+    private fun hideLiveChatStylePanel() {
+        isLiveChatStylePanelOpen = false
+        binding.liveChatStylePanel.visibility = View.GONE
+        binding.btnLiveChatStyle.setColorFilter(Color.parseColor("#F4F4F5"))
+    }
+
+    private fun styleChip(tv: TextView, selected: Boolean) {
+        tv.setBackgroundResource(if (selected) R.drawable.bg_chip_selected else R.drawable.bg_chip_unselected)
+        tv.setTextColor(if (selected) Color.BLACK else Color.parseColor("#F4F4F5"))
+        tv.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+    }
+
+    private fun syncLiveChatStylePanelUi() {
+        val style = prefs.landscapeChatStyle
+        styleChip(binding.chipStyleOverlay, style == AppPreferences.STYLE_OVERLAY)
+        styleChip(binding.chipStyleFloating, style == AppPreferences.STYLE_FLOATING)
+        styleChip(binding.chipStyleSplit, style == AppPreferences.STYLE_SPLIT)
+
+        val widthPct = prefs.landscapeChatWidthPercent
+        binding.tvChatRatioVal.text = "$widthPct%"
+        if (binding.seekChatWidth.progress != widthPct - 22) {
+            binding.seekChatWidth.progress = widthPct - 22
+        }
+
+        val opacityPct = prefs.landscapeChatOpacityPercent
+        binding.tvChatOpacityVal.text = "$opacityPct%"
+        if (binding.seekChatOpacity.progress != opacityPct) {
+            binding.seekChatOpacity.progress = opacityPct
+        }
+        binding.rowChatOpacity.visibility =
+            if (style == AppPreferences.STYLE_SPLIT) View.GONE else View.VISIBLE
+
+        val fontLevel = prefs.landscapeChatFontSize
+        styleChip(binding.chipFontSmall, fontLevel == 0)
+        styleChip(binding.chipFontMedium, fontLevel == 1)
+        styleChip(binding.chipFontLarge, fontLevel == 2)
+
+        binding.btnChatDockSide.visibility =
+            if (style == AppPreferences.STYLE_FLOATING) View.GONE else View.VISIBLE
+        binding.btnChatDockSide.text = getString(
+            if (prefs.landscapeChatDockLeft) R.string.live_chat_dock_left else R.string.live_chat_dock_right
+        )
+        binding.btnChatToggleInput.text = getString(
+            if (prefs.landscapeChatHideInput) R.string.live_chat_show_input else R.string.live_chat_hide_input
+        )
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupLandscapeLiveChatStyleControls() {
+        binding.chipStyleOverlay.setOnClickListener {
+            prefs.landscapeChatStyle = AppPreferences.STYLE_OVERLAY
+            syncLiveChatStylePanelUi()
+            applyLiveChatLayout()
+        }
+        binding.chipStyleFloating.setOnClickListener {
+            prefs.landscapeChatStyle = AppPreferences.STYLE_FLOATING
+            syncLiveChatStylePanelUi()
+            applyLiveChatLayout()
+        }
+        binding.chipStyleSplit.setOnClickListener {
+            prefs.landscapeChatStyle = AppPreferences.STYLE_SPLIT
+            syncLiveChatStylePanelUi()
+            applyLiveChatLayout()
+        }
+
+        binding.seekChatWidth.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                val pct = (22 + progress).coerceIn(22, 48)
+                binding.tvChatRatioVal.text = "$pct%"
+                if (fromUser) {
+                    prefs.landscapeChatWidthPercent = pct
+                    applyLiveChatLayout()
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+
+        binding.seekChatOpacity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                val pct = progress.coerceIn(0, 95)
+                binding.tvChatOpacityVal.text = "$pct%"
+                if (fromUser) {
+                    prefs.landscapeChatOpacityPercent = pct
+                    applyLiveChatLayout()
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+
+        binding.chipFontSmall.setOnClickListener {
+            prefs.landscapeChatFontSize = 0
+            syncLiveChatStylePanelUi()
+            applyLiveChatLayout()
+        }
+        binding.chipFontMedium.setOnClickListener {
+            prefs.landscapeChatFontSize = 1
+            syncLiveChatStylePanelUi()
+            applyLiveChatLayout()
+        }
+        binding.chipFontLarge.setOnClickListener {
+            prefs.landscapeChatFontSize = 2
+            syncLiveChatStylePanelUi()
+            applyLiveChatLayout()
+        }
+
+        binding.btnChatDockSide.setOnClickListener {
+            prefs.landscapeChatDockLeft = !prefs.landscapeChatDockLeft
+            syncLiveChatStylePanelUi()
+            applyLiveChatLayout()
+        }
+
+        binding.btnChatToggleInput.setOnClickListener {
+            prefs.landscapeChatHideInput = !prefs.landscapeChatHideInput
+            if (prefs.landscapeChatHideInput) hideSoftKeyboard()
+            syncLiveChatStylePanelUi()
+            applyLiveChatLayout()
+        }
+
+        // Tactile edge drag-to-resize handle in Landscape Overlay / Split / Floating modes
+        var resizeStartRawX = 0f
+        var resizeStartPct = 30
+        binding.liveChatResizeHandle.setOnTouchListener { _, ev ->
+            if (!isLandscapeWatchMode() || !isLiveChatOpen) return@setOnTouchListener false
+            val rootW = binding.rootContainer.width.coerceAtLeast(1)
+            val isFloating = prefs.landscapeChatStyle == AppPreferences.STYLE_FLOATING
+            val handleOnRight = if (isFloating) {
+                (binding.liveChatPanel.translationX + binding.liveChatPanel.width * 0.5f) < (rootW * 0.5f)
+            } else {
+                prefs.landscapeChatDockLeft
+            }
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    resizeStartRawX = ev.rawX
+                    resizeStartPct = prefs.landscapeChatWidthPercent
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - resizeStartRawX
+                    val signedDx = if (handleOnRight) dx else -dx
+                    val deltaPct = ((signedDx / rootW.toFloat()) * 100f).toInt()
+                    val newPct = (resizeStartPct + deltaPct).coerceIn(22, 48)
+                    if (newPct != prefs.landscapeChatWidthPercent) {
+                        prefs.landscapeChatWidthPercent = newPct
+                        if (isLiveChatStylePanelOpen) syncLiveChatStylePanelUi()
+                        applyLiveChatLayout()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
+                else -> false
+            }
+        }
+
+        // Draggable Floating Chat header in Landscape Floating mode (place chat in any corner!)
+        var floatDownX = 0f
+        var floatDownY = 0f
+        var floatStartTx = 0f
+        var floatStartTy = 0f
+        var floatDragging = false
+        val dragSlop = dp(8).toFloat()
+
+        binding.liveChatHeader.setOnTouchListener { _, ev ->
+            if (!isLandscapeWatchMode() || !isLiveChatOpen ||
+                prefs.landscapeChatStyle != AppPreferences.STYLE_FLOATING
+            ) return@setOnTouchListener false
+
+            val rootW = binding.rootContainer.width
+            val rootH = binding.rootContainer.height
+            if (rootW <= 0 || rootH <= 0) return@setOnTouchListener false
+
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    floatDownX = ev.rawX
+                    floatDownY = ev.rawY
+                    floatStartTx = binding.liveChatPanel.translationX
+                    floatStartTy = binding.liveChatPanel.translationY
+                    floatDragging = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - floatDownX
+                    val dy = ev.rawY - floatDownY
+                    if (!floatDragging && (abs(dx) > dragSlop || abs(dy) > dragSlop)) {
+                        floatDragging = true
+                    }
+                    if (floatDragging) {
+                        val margin = dp(8).toFloat()
+                        val maxX = (rootW - binding.liveChatPanel.width - margin).coerceAtLeast(margin)
+                        val maxY = (rootH - binding.liveChatPanel.height - margin).coerceAtLeast(margin)
+                        binding.liveChatPanel.translationX = (floatStartTx + dx).coerceIn(margin, maxX)
+                        binding.liveChatPanel.translationY = (floatStartTy + dy).coerceIn(margin, maxY)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (floatDragging) {
+                        val margin = dp(8).toFloat()
+                        val spanX = (rootW - binding.liveChatPanel.width - margin * 2f).coerceAtLeast(1f)
+                        val spanY = (rootH - binding.liveChatPanel.height - margin * 2f).coerceAtLeast(1f)
+                        prefs.floatingChatXPercent = ((binding.liveChatPanel.translationX - margin) / spanX).coerceIn(0f, 1f)
+                        prefs.floatingChatYPercent = ((binding.liveChatPanel.translationY - margin) / spanY).coerceIn(0f, 1f)
+                        applyLiveChatLayout()
+                    }
+                    floatDragging = false
+                    true
+                }
+                else -> false
+            }
+        }
+
+        // Fullscreen floating chat open pill (tap to open Live Chat, drag vertically to reposition along right edge!)
+        var toggleDownY = 0f
+        var toggleStartTy = 0f
+        var toggleDragging = false
+        binding.btnFullscreenChatToggle.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    toggleDownY = ev.rawY
+                    toggleStartTy = v.translationY
+                    toggleDragging = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = ev.rawY - toggleDownY
+                    if (!toggleDragging && abs(dy) > dragSlop) toggleDragging = true
+                    if (toggleDragging) {
+                        val halfH = (binding.rootContainer.height * 0.36f).coerceAtLeast(dp(60).toFloat())
+                        v.translationY = (toggleStartTy + dy).coerceIn(-halfH, halfH)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!toggleDragging) {
+                        val vid = activeLiveVideoId()
+                        if (vid.isNotBlank()) openLiveChat(vid)
+                    }
+                    toggleDragging = false
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    toggleDragging = false
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun resetVideoSplitMargins() {
+        val fsLp = binding.fullscreenContainer.layoutParams as FrameLayout.LayoutParams
+        if (fsLp.leftMargin != 0 || fsLp.rightMargin != 0) {
+            fsLp.leftMargin = 0
+            fsLp.rightMargin = 0
+            binding.fullscreenContainer.layoutParams = fsLp
+        }
+        if (!isMinimized && !isDraggingToMini && !isInPictureInPictureMode) {
+            val mcLp = binding.mainCard.layoutParams as FrameLayout.LayoutParams
+            if (mcLp.leftMargin != 0 || mcLp.rightMargin != 0) {
+                mcLp.leftMargin = 0
+                mcLp.rightMargin = 0
+                binding.mainCard.layoutParams = mcLp
+            }
+        }
+    }
+
+    private fun applyLiveChatLayout() {
+        if (!isLiveChatOpen || isLiveChatYieldedForOverlay || isInPictureInPictureMode) {
+            resetVideoSplitMargins()
+            updateFullscreenChatToggleVisibility()
+            return
+        }
+
+        val rootW = binding.rootContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val rootH = binding.rootContainer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        if (rootW <= 0 || rootH <= 0) return
+
+        val landscape = isLandscapeWatchMode()
+        updateFullscreenChatToggleVisibility()
+
+        if (!landscape) {
+            // PORTRAIT: Classic AMOLED panel docked cleanly below the 16:9 video player
+            resetVideoSplitMargins()
+            hideLiveChatStylePanel()
+            binding.btnLiveChatStyle.visibility = View.GONE
+            binding.liveChatPortraitHandle.visibility = View.VISIBLE
+            binding.liveChatResizeHandle.visibility = View.GONE
+            binding.liveChatInputBar.visibility = View.VISIBLE
+            binding.liveChatInputDivider.visibility = View.VISIBLE
+            binding.liveChatHeaderDivider.visibility = View.VISIBLE
+
+            binding.liveChatPanel.clipToOutline = false
+            binding.liveChatPanel.background = ColorDrawable(Color.BLACK)
+            binding.liveChatHeader.setBackgroundColor(Color.parseColor("#0F0F12"))
+            binding.liveChatInputBar.setBackgroundColor(Color.parseColor("#0B0B0E"))
+            binding.liveChatHeaderDivider.setBackgroundColor(Color.parseColor("#1F1F24"))
+            binding.liveChatInputDivider.setBackgroundColor(Color.parseColor("#1F1F24"))
+            binding.liveChatPanel.elevation = 0f
+            binding.liveChatPanel.translationX = 0f
+            binding.liveChatPanel.translationY = 0f
+
+            liveChatAdapter.setDisplayStyle(overlayShadow = false, fontLevel = 1)
+
+            val videoH = (rootW * 9) / 16
+            val lp = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.TOP
+            )
+            lp.topMargin = videoH
+            binding.liveChatPanel.layoutParams = lp
+            return
+        }
+
+        // LANDSCAPE / FULLSCREEN: Overlay (Nổi mờ) | Floating (Nổi tự do) | Split (Chia đôi)
+        binding.btnLiveChatStyle.visibility = View.VISIBLE
+        binding.liveChatPortraitHandle.visibility = View.GONE
+
+        val style = prefs.landscapeChatStyle
+        val widthPct = prefs.landscapeChatWidthPercent
+        val opacityPct = prefs.landscapeChatOpacityPercent
+        val dockLeft = prefs.landscapeChatDockLeft
+        val hideInput = prefs.landscapeChatHideInput
+        val chatW = ((rootW * widthPct) / 100).coerceIn(dp(180), (rootW * 50) / 100)
+
+        val isTranslucent = style != AppPreferences.STYLE_SPLIT
+        val bgAlpha = if (isTranslucent) ((opacityPct * 255) / 100).coerceIn(0, 245) else 255
+        val headerAlpha = if (isTranslucent) (bgAlpha + 36).coerceIn(48, 248) else 255
+        val inputAlpha = if (isTranslucent) (bgAlpha + 26).coerceIn(44, 245) else 255
+        val dividerColor = if (isTranslucent) {
+            Color.argb(if (opacityPct < 20) 42 else 72, 255, 255, 255)
+        } else {
+            Color.parseColor("#1F1F24")
+        }
+
+        liveChatAdapter.setDisplayStyle(
+            overlayShadow = isTranslucent && opacityPct < 78,
+            fontLevel = prefs.landscapeChatFontSize
+        )
+
+        binding.liveChatHeader.setBackgroundColor(Color.argb(headerAlpha, 12, 12, 16))
+        binding.liveChatInputBar.setBackgroundColor(Color.argb(inputAlpha, 10, 10, 14))
+        binding.liveChatHeaderDivider.setBackgroundColor(dividerColor)
+        binding.liveChatInputDivider.setBackgroundColor(dividerColor)
+        binding.liveChatInputBar.visibility = if (hideInput) View.GONE else View.VISIBLE
+        binding.liveChatInputDivider.visibility = if (hideInput) View.GONE else View.VISIBLE
+
+        when (style) {
+            AppPreferences.STYLE_SPLIT -> {
+                binding.liveChatPanel.clipToOutline = false
+                binding.liveChatPanel.background = ColorDrawable(Color.BLACK)
+                binding.liveChatPanel.elevation = dp(4).toFloat()
+                binding.liveChatPanel.translationX = 0f
+                binding.liveChatPanel.translationY = 0f
+
+                val lp = FrameLayout.LayoutParams(
+                    chatW,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    if (dockLeft) Gravity.START else Gravity.END
+                )
+                binding.liveChatPanel.layoutParams = lp
+
+                // Shrink video area cleanly so chat NEVER overlaps video pixels
+                if (customFullscreenView != null) {
+                    val fsLp = binding.fullscreenContainer.layoutParams as FrameLayout.LayoutParams
+                    fsLp.leftMargin = if (dockLeft) chatW else 0
+                    fsLp.rightMargin = if (dockLeft) 0 else chatW
+                    binding.fullscreenContainer.layoutParams = fsLp
+                } else {
+                    val mcLp = binding.mainCard.layoutParams as FrameLayout.LayoutParams
+                    mcLp.leftMargin = if (dockLeft) chatW else 0
+                    mcLp.rightMargin = if (dockLeft) 0 else chatW
+                    binding.mainCard.layoutParams = mcLp
+                }
+
+                val hLp = binding.liveChatResizeHandle.layoutParams as FrameLayout.LayoutParams
+                hLp.gravity = if (dockLeft) Gravity.END else Gravity.START
+                binding.liveChatResizeHandle.layoutParams = hLp
+                binding.liveChatResizeHandle.visibility = View.VISIBLE
+            }
+
+            AppPreferences.STYLE_FLOATING -> {
+                resetVideoSplitMargins()
+                val bg = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.argb(bgAlpha, 10, 10, 14))
+                    setStroke(dp(1), Color.argb(if (opacityPct < 20) 64 else 48, 255, 255, 255))
+                }
+                binding.liveChatPanel.background = bg
+                binding.liveChatPanel.clipToOutline = true
+                binding.liveChatPanel.elevation = dp(10).toFloat()
+
+                val floatH = ((rootH * 66) / 100).coerceIn(dp(185), (rootH - dp(20)).coerceAtLeast(dp(185)))
+                val lp = FrameLayout.LayoutParams(chatW, floatH, Gravity.TOP or Gravity.START)
+                binding.liveChatPanel.layoutParams = lp
+
+                val margin = dp(8).toFloat()
+                val spanX = (rootW - chatW - margin * 2f).coerceAtLeast(0f)
+                val spanY = (rootH - floatH - margin * 2f).coerceAtLeast(0f)
+                val tx = margin + spanX * prefs.floatingChatXPercent
+                val ty = margin + spanY * prefs.floatingChatYPercent
+                binding.liveChatPanel.translationX = tx
+                binding.liveChatPanel.translationY = ty
+
+                val hLp = binding.liveChatResizeHandle.layoutParams as FrameLayout.LayoutParams
+                hLp.gravity = if ((tx + chatW * 0.5f) < (rootW * 0.5f)) Gravity.END else Gravity.START
+                binding.liveChatResizeHandle.layoutParams = hLp
+                binding.liveChatResizeHandle.visibility = View.VISIBLE
+            }
+
+            else -> {
+                // STYLE_OVERLAY: 100% Fullscreen Video + Translucent frosted side overlay (ZERO video area lost!)
+                resetVideoSplitMargins()
+                binding.liveChatPanel.clipToOutline = false
+                binding.liveChatPanel.background = ColorDrawable(Color.argb(bgAlpha, 8, 8, 12))
+                binding.liveChatPanel.elevation = dp(6).toFloat()
+                binding.liveChatPanel.translationX = 0f
+                binding.liveChatPanel.translationY = 0f
+
+                val lp = FrameLayout.LayoutParams(
+                    chatW,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    if (dockLeft) Gravity.START else Gravity.END
+                )
+                binding.liveChatPanel.layoutParams = lp
+
+                val hLp = binding.liveChatResizeHandle.layoutParams as FrameLayout.LayoutParams
+                hLp.gravity = if (dockLeft) Gravity.END else Gravity.START
+                binding.liveChatResizeHandle.layoutParams = hLp
+                binding.liveChatResizeHandle.visibility = View.VISIBLE
+            }
+        }
     }
 
     private fun openLiveChat(videoId: String) {
-        if (videoId.isBlank() || isMinimized || isInPictureInPictureMode || customFullscreenView != null) return
+        if (videoId.isBlank() || isMinimized || isInPictureInPictureMode) return
 
-        val rootW = if (normalRootW > 0) normalRootW else binding.rootContainer.width
-        val videoH = if (rootW > 0) (rootW * 9) / 16 else dp(204)
-        val lp = binding.liveChatPanel.layoutParams as FrameLayout.LayoutParams
-        if (lp.topMargin != videoH) {
-            lp.topMargin = videoH
-            binding.liveChatPanel.layoutParams = lp
-        }
-
+        knownLiveVideoIds.add(videoId)
         uiHandler.removeCallbacks(restoreLiveChatAfterOverlayRunnable)
+        val sameStream = isLiveChatOpen && liveChatVideoId == videoId
         isLiveChatOpen = true
         isLiveChatYieldedForOverlay = false
         liveChatVideoId = videoId
-        liveChatAutoScroll = true
-        liveChatUserDragging = false
-        stopLiveChatDrip(clearQueue = true)
-        binding.btnLiveChatJump.visibility = View.GONE
-        liveChatAdapter.clear()
-        liveChatClient.start(videoId)
 
+        if (!sameStream) {
+            liveChatAutoScroll = true
+            liveChatUserDragging = false
+            stopLiveChatDrip(clearQueue = true)
+            binding.btnLiveChatJump.visibility = View.GONE
+            liveChatAdapter.clear()
+            liveChatClient.start(videoId)
+        }
+
+        applyLiveChatLayout()
         binding.liveChatPanel.animate().cancel()
         binding.liveChatPanel.alpha = 0f
         binding.liveChatPanel.visibility = View.VISIBLE
@@ -877,13 +1368,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun closeLiveChat(unload: Boolean) {
         uiHandler.removeCallbacks(restoreLiveChatAfterOverlayRunnable)
-        if (!isLiveChatOpen && !isLiveChatYieldedForOverlay && !unload) return
+        if (!isLiveChatOpen && !isLiveChatYieldedForOverlay && !unload) {
+            resetVideoSplitMargins()
+            updateFullscreenChatToggleVisibility()
+            return
+        }
         isLiveChatOpen = false
         isLiveChatYieldedForOverlay = false
         liveChatUserDragging = false
+        hideLiveChatStylePanel()
         hideSoftKeyboard()
         stopLiveChatDrip(clearQueue = true)
         liveChatClient.stop()
+        resetVideoSplitMargins()
         binding.liveChatPanel.animate().cancel()
         binding.liveChatPanel.visibility = View.GONE
         binding.liveChatSpinner.visibility = View.GONE
@@ -893,6 +1390,7 @@ class MainActivity : AppCompatActivity() {
             liveChatVideoId = ""
             liveChatAdapter.clear()
         }
+        updateFullscreenChatToggleVisibility()
     }
 
     // =========================================================================
@@ -901,7 +1399,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (isOnWatchRoute && !isMinimized && !isInPictureInPictureMode &&
-            customFullscreenView == null && !isEngagementPanelFullscreen && !isWebOverlayOpen
+            customFullscreenView == null && !isEngagementPanelFullscreen &&
+            !isWebOverlayOpen && !isLandscapeWatchMode()
         ) {
             val rootW = binding.rootContainer.width
             val rootH = binding.rootContainer.height
@@ -1358,6 +1857,8 @@ class MainActivity : AppCompatActivity() {
         customFullscreenView?.let { binding.fullscreenContainer.removeView(it) }
         customFullscreenView = null
         binding.fullscreenContainer.visibility = View.GONE
+        resetVideoSplitMargins()
+        hideLiveChatStylePanel()
         customViewCallback?.onCustomViewHidden()
         customViewCallback = null
         if (!isInPictureInPictureMode) {
@@ -1365,6 +1866,18 @@ class MainActivity : AppCompatActivity() {
             if (!isMinimized) applyWatchHeaderShift(isOnWatchRoute)
         }
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        binding.rootContainer.post {
+            applyLiveChatLayout()
+            updateFullscreenChatToggleVisibility()
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        binding.rootContainer.post {
+            applyLiveChatLayout()
+            updateFullscreenChatToggleVisibility()
+        }
     }
 
     private fun hideSystemBars() {
@@ -1442,11 +1955,12 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
-                    customFullscreenView != null -> exitCustomFullscreen()
+                    isLiveChatStylePanelOpen -> hideLiveChatStylePanel()
                     isOnWatchRoute && !isMinimized && !isMiniDismissed && isWebOverlayOpen -> {
                         binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.closeWebOverlay();", null)
                     }
                     isLiveChatOpen -> closeLiveChat(unload = false)
+                    customFullscreenView != null -> exitCustomFullscreen()
                     isOnWatchRoute && !isMinimized && !isMiniDismissed && isEngagementPanelOpen -> {
                         binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.closeEngagementPanel();", null)
                     }
@@ -1491,13 +2005,23 @@ class MainActivity : AppCompatActivity() {
                 if (customFullscreenView == null) {
                     applyPipScaleLayout(w, h)
                 }
-            } else if (w >= dp(280) && h >= dp(400)) {
-                val widthChanged = normalRootW != w
-                val changed = widthChanged || normalRootH < h
-                normalRootW = w
-                if (widthChanged || h > normalRootH) normalRootH = h
-                if (changed && hasActiveVideo) {
-                    updatePipParamsIfSupported()
+            } else {
+                if (w >= dp(280) && h >= dp(400)) {
+                    val widthChanged = normalRootW != w
+                    val changed = widthChanged || normalRootH < h
+                    normalRootW = w
+                    if (widthChanged || h > normalRootH) normalRootH = h
+                    if (changed && hasActiveVideo) {
+                        updatePipParamsIfSupported()
+                    }
+                }
+                if (w != lastLayoutW || h != lastLayoutH) {
+                    lastLayoutW = w
+                    lastLayoutH = h
+                    binding.rootContainer.post {
+                        applyLiveChatLayout()
+                        updateFullscreenChatToggleVisibility()
+                    }
                 }
             }
         }
@@ -1530,6 +2054,7 @@ class MainActivity : AppCompatActivity() {
         binding.progressBar.visibility = View.GONE
         binding.videoLoadOverlay.visibility = View.GONE
         binding.miniplayerOverlay.visibility = View.GONE
+        binding.btnFullscreenChatToggle.visibility = View.GONE
         closeLiveChat(unload = false)
         binding.behindSwipeRefresh.visibility = View.GONE
         binding.behindWebView.onPause()
@@ -2220,7 +2745,9 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun onLiveStreamDetected(videoId: String) {
             if (videoId.isBlank()) return
+            knownLiveVideoIds.add(videoId)
             liveChatClient.prefetch(videoId)
+            runOnUiThread { updateFullscreenChatToggleVisibility() }
         }
 
         @JavascriptInterface

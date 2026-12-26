@@ -224,197 +224,6 @@
                     android:overScrollMode="never" />
             </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
-            <!-- Native Zero-WebView Live Chat Sheet (Official YouTube style + 90fps RecyclerView!) -->
-            <LinearLayout
-                android:id="@+id/liveChatPanel"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="@color/bg_amoled"
-                android:clickable="true"
-                android:focusable="true"
-                android:orientation="vertical"
-                android:visibility="gone">
-
-                <!-- Official YouTube-style top handle + header -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="#0F0F12"
-                    android:orientation="vertical"
-                    android:paddingTop="6dp"
-                    android:paddingBottom="8dp">
-
-                    <View
-                        android:layout_width="36dp"
-                        android:layout_height="3.5dp"
-                        android:layout_gravity="center_horizontal"
-                        android:layout_marginBottom="6dp"
-                        android:background="@drawable/bg_sheet_handle" />
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="6dp">
-
-                        <LinearLayout
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:ellipsize="end"
-                                android:maxLines="1"
-                                android:text="@string/live_chat_title"
-                                android:textColor="@color/text_primary"
-                                android:textSize="16sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvLiveChatSubtitle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="1dp"
-                                android:ellipsize="end"
-                                android:maxLines="1"
-                                android:text="@string/live_chat_sub_live"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="12sp" />
-                        </LinearLayout>
-
-                        <TextView
-                            android:id="@+id/btnLiveChatMode"
-                            android:layout_width="wrap_content"
-                            android:layout_height="30dp"
-                            android:layout_marginEnd="4dp"
-                            android:background="@drawable/bg_skeleton_pill"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center"
-                            android:paddingHorizontal="11dp"
-                            android:text="@string/live_chat_mode_live"
-                            android:textColor="@color/text_primary"
-                            android:textSize="11.5sp"
-                            android:visibility="gone" />
-
-                        <ImageButton
-                            android:id="@+id/btnLiveChatClose"
-                            android:layout_width="40dp"
-                            android:layout_height="40dp"
-                            android:background="?attr/selectableItemBackgroundBorderless"
-                            android:contentDescription="@string/action_close"
-                            android:padding="10dp"
-                            android:scaleType="fitCenter"
-                            android:src="@drawable/ic_close"
-                            app:tint="@color/text_primary" />
-                    </LinearLayout>
-                </LinearLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:background="#1F1F24" />
-
-                <FrameLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="1"
-                    android:background="@color/bg_amoled">
-
-                    <androidx.recyclerview.widget.RecyclerView
-                        android:id="@+id/rvLiveChat"
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:clipToPadding="false"
-                        android:overScrollMode="never"
-                        android:paddingVertical="6dp" />
-
-                    <TextView
-                        android:id="@+id/tvLiveChatStatus"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_gravity="center"
-                        android:gravity="center"
-                        android:paddingHorizontal="24dp"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="13sp"
-                        android:visibility="gone" />
-
-                    <ProgressBar
-                        android:id="@+id/liveChatSpinner"
-                        android:layout_width="26dp"
-                        android:layout_height="26dp"
-                        android:layout_gravity="center"
-                        android:indeterminateTint="@color/text_primary"
-                        android:visibility="gone" />
-
-                    <!-- Clean circular white scroll-to-bottom button (matches official YouTube!) -->
-                    <ImageButton
-                        android:id="@+id/btnLiveChatJump"
-                        android:layout_width="36dp"
-                        android:layout_height="36dp"
-                        android:layout_gravity="bottom|center_horizontal"
-                        android:layout_marginBottom="10dp"
-                        android:background="@drawable/bg_jump_circle"
-                        android:contentDescription="@string/live_chat_jump_bottom"
-                        android:elevation="4dp"
-                        android:padding="8dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/ic_arrow_down"
-                        android:visibility="gone" />
-                </FrameLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:background="#1F1F24" />
-
-                <LinearLayout
-                    android:id="@+id/liveChatInputBar"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:background="#0B0B0E"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="10dp"
-                    android:paddingVertical="8dp">
-
-                    <EditText
-                        android:id="@+id/etLiveChatInput"
-                        android:layout_width="0dp"
-                        android:layout_height="38dp"
-                        android:layout_weight="1"
-                        android:background="@drawable/bg_skeleton_pill"
-                        android:hint="@string/live_chat_input_hint"
-                        android:imeOptions="actionSend"
-                        android:importantForAutofill="no"
-                        android:inputType="textCapSentences"
-                        android:maxLength="200"
-                        android:maxLines="1"
-                        android:paddingHorizontal="14dp"
-                        android:textColor="@color/text_primary"
-                        android:textColorHint="@color/text_secondary"
-                        android:textSize="13.5sp" />
-
-                    <ImageButton
-                        android:id="@+id/btnLiveChatSend"
-                        android:layout_width="38dp"
-                        android:layout_height="38dp"
-                        android:layout_marginStart="6dp"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/live_chat_send"
-                        android:padding="8dp"
-                        android:scaleType="fitCenter"
-                        android:src="@drawable/ic_send"
-                        app:tint="@color/text_primary" />
-                </LinearLayout>
-            </LinearLayout>
-
             <!-- YouTube-Native Watch Skeleton Overlay (eliminates frozen transition when opening a video!) -->
             <FrameLayout
                 android:id="@+id/videoLoadOverlay"
@@ -630,5 +439,516 @@
         android:layout_height="match_parent"
         android:background="@color/bg_amoled"
         android:visibility="gone" />
+
+    <!-- Native Zero-WebView Live Chat Sheet (Portrait below 16:9 video <-> Landscape Overlay / Floating / Split!) -->
+    <FrameLayout
+        android:id="@+id/liveChatPanel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/bg_amoled"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/liveChatContentColumn"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical">
+
+            <!-- Header (drag handle in Portrait; compact draggable header in Landscape Floating!) -->
+            <LinearLayout
+                android:id="@+id/liveChatHeader"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="#0F0F12"
+                android:orientation="vertical"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp">
+
+                <View
+                    android:id="@+id/liveChatPortraitHandle"
+                    android:layout_width="36dp"
+                    android:layout_height="3.5dp"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginBottom="6dp"
+                    android:background="@drawable/bg_sheet_handle" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="4dp">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvLiveChatTitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="@string/live_chat_title"
+                            android:textColor="@color/text_primary"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvLiveChatSubtitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="1dp"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="@string/live_chat_sub_live"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/btnLiveChatMode"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:layout_marginEnd="2dp"
+                        android:background="@drawable/bg_skeleton_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingHorizontal="9dp"
+                        android:text="@string/live_chat_mode_live"
+                        android:textColor="@color/text_primary"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+
+                    <ImageButton
+                        android:id="@+id/btnLiveChatStyle"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/live_chat_style_btn"
+                        android:padding="8dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_tune"
+                        android:visibility="gone"
+                        app:tint="@color/text_primary" />
+
+                    <ImageButton
+                        android:id="@+id/btnLiveChatClose"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/action_close"
+                        android:padding="9dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_close"
+                        app:tint="@color/text_primary" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <View
+                android:id="@+id/liveChatHeaderDivider"
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#1F1F24" />
+
+            <FrameLayout
+                android:id="@+id/liveChatListContainer"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/rvLiveChat"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:overScrollMode="never"
+                    android:paddingVertical="6dp" />
+
+                <TextView
+                    android:id="@+id/tvLiveChatStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:gravity="center"
+                    android:paddingHorizontal="20dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12.5sp"
+                    android:visibility="gone" />
+
+                <ProgressBar
+                    android:id="@+id/liveChatSpinner"
+                    android:layout_width="26dp"
+                    android:layout_height="26dp"
+                    android:layout_gravity="center"
+                    android:indeterminateTint="@color/text_primary"
+                    android:visibility="gone" />
+
+                <!-- Clean circular white scroll-to-bottom button (matches official YouTube!) -->
+                <ImageButton
+                    android:id="@+id/btnLiveChatJump"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_gravity="bottom|center_horizontal"
+                    android:layout_marginBottom="10dp"
+                    android:background="@drawable/bg_jump_circle"
+                    android:contentDescription="@string/live_chat_jump_bottom"
+                    android:elevation="4dp"
+                    android:padding="8dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_arrow_down"
+                    android:visibility="gone" />
+
+                <!-- Collapsible Inline Landscape Customization Bar (Overlay / Floating / Split, Width Ratio, Opacity, Font) -->
+                <ScrollView
+                    android:id="@+id/liveChatStylePanel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="top"
+                    android:background="#EB121216"
+                    android:clickable="true"
+                    android:elevation="6dp"
+                    android:focusable="true"
+                    android:overScrollMode="never"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="8dp">
+
+                        <!-- Mode Chips: Nổi mờ | Nổi tự do | Chia đôi -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/chipStyleOverlay"
+                                android:layout_width="0dp"
+                                android:layout_height="28dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip_selected"
+                                android:clickable="true"
+                                android:ellipsize="end"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:text="@string/live_chat_style_overlay"
+                                android:textColor="#000000"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/chipStyleFloating"
+                                android:layout_width="0dp"
+                                android:layout_height="28dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip_unselected"
+                                android:clickable="true"
+                                android:ellipsize="end"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:text="@string/live_chat_style_floating"
+                                android:textColor="@color/text_primary"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/chipStyleSplit"
+                                android:layout_width="0dp"
+                                android:layout_height="28dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip_unselected"
+                                android:clickable="true"
+                                android:ellipsize="end"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:text="@string/live_chat_style_split"
+                                android:textColor="@color/text_primary"
+                                android:textSize="11sp" />
+                        </LinearLayout>
+
+                        <!-- Width Ratio Slider (22% - 48%) -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/live_chat_ratio_label"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/tvChatRatioVal"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:text="30%"
+                                android:textColor="@color/text_primary"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <SeekBar
+                            android:id="@+id/seekChatWidth"
+                            android:layout_width="match_parent"
+                            android:layout_height="24dp"
+                            android:max="26"
+                            android:progress="8"
+                            android:progressTint="@color/accent_red"
+                            android:thumbTint="@color/text_primary" />
+
+                        <!-- Background Opacity Slider (0% - 95%, visible in Overlay & Floating) -->
+                        <LinearLayout
+                            android:id="@+id/rowChatOpacity"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:orientation="vertical">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/live_chat_opacity_label"
+                                    android:textColor="@color/text_secondary"
+                                    android:textSize="11sp" />
+
+                                <TextView
+                                    android:id="@+id/tvChatOpacityVal"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="6dp"
+                                    android:text="45%"
+                                    android:textColor="@color/text_primary"
+                                    android:textSize="11sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+
+                            <SeekBar
+                                android:id="@+id/seekChatOpacity"
+                                android:layout_width="match_parent"
+                                android:layout_height="24dp"
+                                android:max="95"
+                                android:progress="45"
+                                android:progressTint="@color/accent_red"
+                                android:thumbTint="@color/text_primary" />
+                        </LinearLayout>
+
+                        <!-- Quick Options: Font size (Nhỏ/Vừa/Lớn) + Side + Hide Input -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/chipFontSmall"
+                                android:layout_width="0dp"
+                                android:layout_height="26dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip_unselected"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="@string/live_chat_font_small"
+                                android:textColor="@color/text_primary"
+                                android:textSize="10.5sp" />
+
+                            <TextView
+                                android:id="@+id/chipFontMedium"
+                                android:layout_width="0dp"
+                                android:layout_height="26dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip_selected"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="@string/live_chat_font_medium"
+                                android:textColor="#000000"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/chipFontLarge"
+                                android:layout_width="0dp"
+                                android:layout_height="26dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip_unselected"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="@string/live_chat_font_large"
+                                android:textColor="@color/text_primary"
+                                android:textSize="10.5sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/btnChatDockSide"
+                                android:layout_width="0dp"
+                                android:layout_height="28dp"
+                                android:layout_marginEnd="5dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip_unselected"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="@string/live_chat_dock_right"
+                                android:textColor="@color/text_primary"
+                                android:textSize="10.5sp" />
+
+                            <TextView
+                                android:id="@+id/btnChatToggleInput"
+                                android:layout_width="0dp"
+                                android:layout_height="28dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_chip_unselected"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="@string/live_chat_hide_input"
+                                android:textColor="@color/text_primary"
+                                android:textSize="10.5sp" />
+                        </LinearLayout>
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:layout_marginTop="8dp"
+                            android:background="#26FFFFFF" />
+                    </LinearLayout>
+                </ScrollView>
+            </FrameLayout>
+
+            <View
+                android:id="@+id/liveChatInputDivider"
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#1F1F24" />
+
+            <LinearLayout
+                android:id="@+id/liveChatInputBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="#0B0B0E"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="7dp">
+
+                <EditText
+                    android:id="@+id/etLiveChatInput"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_skeleton_pill"
+                    android:hint="@string/live_chat_input_hint"
+                    android:imeOptions="actionSend"
+                    android:importantForAutofill="no"
+                    android:inputType="textCapSentences"
+                    android:maxLength="200"
+                    android:maxLines="1"
+                    android:paddingHorizontal="12dp"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="13sp" />
+
+                <ImageButton
+                    android:id="@+id/btnLiveChatSend"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="5dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/live_chat_send"
+                    android:padding="7dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_send"
+                    app:tint="@color/text_primary" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Tactile Drag-to-Resize Edge Handle (Landscape Overlay & Split modes; clears header & input buttons!) -->
+        <FrameLayout
+            android:id="@+id/liveChatResizeHandle"
+            android:layout_width="16dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="start"
+            android:layout_marginTop="52dp"
+            android:layout_marginBottom="52dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:visibility="gone">
+
+            <View
+                android:layout_width="3dp"
+                android:layout_height="36dp"
+                android:layout_gravity="center"
+                android:background="@drawable/bg_sheet_handle" />
+        </FrameLayout>
+    </FrameLayout>
+
+    <!-- Minimalist Floating Live Chat Open Button (Visible ONLY on Livestreams in Landscape when chat is closed) -->
+    <FrameLayout
+        android:id="@+id/btnFullscreenChatToggle"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_gravity="end|center_vertical"
+        android:layout_marginEnd="10dp"
+        android:background="@drawable/bg_mini_circle_btn"
+        android:clickable="true"
+        android:contentDescription="@string/live_chat_open_fs"
+        android:elevation="6dp"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:layout_gravity="center"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_chat"
+            app:tint="@color/text_primary" />
+
+        <View
+            android:layout_width="7dp"
+            android:layout_height="7dp"
+            android:layout_gravity="top|end"
+            android:layout_marginTop="7dp"
+            android:layout_marginEnd="7dp"
+            android:background="@drawable/bg_live_dot" />
+    </FrameLayout>
 
 </FrameLayout>

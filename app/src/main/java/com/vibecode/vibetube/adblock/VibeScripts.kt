@@ -675,7 +675,179 @@ object VibeScripts {
       html.vibe-on-channel:not(.vibe-pip-mode):not(.vibe-mini-mode) #vibe-channel-topbar {
         display: flex !important;
       }
-      html.vibe-on-channel:has(ytm-mobile-topbar-renderer[data-mode="searching"]) #vibe-channel-topbar {
+      html.vibe-on-channel:has(ytm-mobile-topbar-renderer[data-mode="searching"]) #vibe-channel-topbar,
+      html.vibe-on-channel:has(header.mobile-topbar-header[data-mode="searching"]) #vibe-channel-topbar {
+        display: none !important;
+      }
+
+      /* =====================================================================
+         OFFICIAL YOUTUBE-STYLE SEARCH UI (AMOLED #000, pill input, white text,
+         history clock / search icons, clean diagonal insert arrow, zero blue!)
+         ===================================================================== */
+      ytm-mobile-topbar-renderer header[data-mode="searching"],
+      ytm-mobile-topbar-renderer[data-mode="searching"] header {
+        background: #000000 !important;
+        box-shadow: none !important;
+        border-bottom: none !important;
+        padding-right: 8px !important;
+      }
+      ytm-mobile-topbar-renderer header[data-mode="searching"] #vibe-topbar-settings,
+      ytm-mobile-topbar-renderer[data-mode="searching"] #vibe-topbar-settings {
+        display: none !important;
+      }
+      yt-searchbox.ytSearchboxComponentMweb .ytSearchboxComponentInputWrapper {
+        background: transparent !important;
+      }
+      yt-searchbox.ytSearchboxComponentMweb .ytSearchboxComponentInputContainer {
+        align-items: center !important;
+        gap: 8px !important;
+      }
+      yt-searchbox.ytSearchboxComponentMweb .ytSearchboxComponentInputBox,
+      yt-searchbox.ytSearchboxComponentMweb .ytSearchboxComponentInputBoxDark,
+      yt-searchbox.ytSearchboxComponentMweb .ytSearchboxComponentInputBoxDark.ytSearchboxComponentInputBoxHasFocus {
+        background-color: #212121 !important;
+        border: none !important;
+        border-radius: 999px !important;
+        box-shadow: none !important;
+        height: 36px !important;
+        min-height: 36px !important;
+        padding: 0 8px 0 14px !important;
+        margin: 0 !important;
+      }
+      yt-searchbox.ytSearchboxComponentMweb .ytSearchboxComponentInput {
+        color: #f1f1f1 !important;
+        font-size: 15.5px !important;
+        font-weight: 400 !important;
+        caret-color: #f1f1f1 !important;
+        background: transparent !important;
+      }
+      yt-searchbox.ytSearchboxComponentMweb .ytSearchboxComponentInput::placeholder {
+        color: #9e9e9e !important;
+      }
+      /* Hide clunky inline search button inside pill (matches official app — Enter/Search on keyboard submits!) */
+      yt-searchbox.ytSearchboxComponentMweb .ytSearchboxComponentSearchButton,
+      yt-searchbox.ytSearchboxComponentMweb .ytSearchboxComponentSearchButtonDark {
+        display: none !important;
+        width: 0 !important;
+        min-width: 0 !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        border: none !important;
+      }
+      yt-searchbox.ytSearchboxComponentMweb .ytSearchboxComponentVoiceSearchWrapper {
+        margin-left: 0 !important;
+      }
+      yt-searchbox.ytSearchboxComponentMweb .ytSearchboxComponentVoiceSearchWrapper button {
+        background-color: #212121 !important;
+        border-radius: 50% !important;
+        width: 36px !important;
+        height: 36px !important;
+        min-width: 36px !important;
+        padding: 0 !important;
+        color: #f1f1f1 !important;
+      }
+      .ytSearchboxComponentSuggestionsContainer,
+      .ytSearchboxComponentSuggestionsContainerDark {
+        background-color: #000000 !important;
+        border: none !important;
+        box-shadow: none !important;
+        padding: 6px 0 12px 0 !important;
+      }
+      .ytSuggestionComponentSuggestion,
+      .ytSuggestionComponentSuggestion.ytSuggestionComponentMweb {
+        background-color: #000000 !important;
+        border-bottom: none !important;
+        min-height: 50px !important;
+        padding: 3px 6px 3px 16px !important;
+        display: flex !important;
+        align-items: center !important;
+        color: #f1f1f1 !important;
+        font-size: 15.5px !important;
+        -webkit-tap-highlight-color: rgba(255, 255, 255, 0.08) !important;
+      }
+      .ytSuggestionComponentSuggestion:active,
+      .ytSuggestionComponentSuggestionHover:hover {
+        background-color: rgba(255, 255, 255, 0.07) !important;
+      }
+      .ytSuggestionComponentMweb.ytSuggestionComponentPersonalizedSuggestion,
+      .ytSuggestionComponentPersonalizedSuggestion {
+        color: #f1f1f1 !important;
+      }
+      .ytSuggestionComponentMweb .ytSuggestionComponentText,
+      .ytSuggestionComponentText {
+        color: #f1f1f1 !important;
+        font-size: 15.5px !important;
+        font-weight: 500 !important;
+        line-height: 1.32 !important;
+        padding: 6px 8px 6px 0 !important;
+        flex: 1 1 auto !important;
+        min-width: 0 !important;
+        display: flex !important;
+        align-items: center !important;
+      }
+      .ytSuggestionComponentBold {
+        color: #ffffff !important;
+        font-weight: 700 !important;
+      }
+      .ytSuggestionComponentIcon {
+        display: none !important;
+      }
+      .vibe-sugg-icon {
+        width: 24px !important;
+        height: 24px !important;
+        margin-right: 18px !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        color: #e4e4e7 !important;
+        flex-shrink: 0 !important;
+        pointer-events: none !important;
+      }
+      .ytSuggestionComponentRightContainer {
+        display: flex !important;
+        align-items: center !important;
+        gap: 4px !important;
+        flex-shrink: 0 !important;
+        margin-left: 4px !important;
+      }
+      .ytSuggestionComponentVisualSuggestThumbnail,
+      .ytSuggestionComponentEntitySuggestThumbnail {
+        border-radius: 6px !important;
+        object-fit: cover !important;
+      }
+      .ytSuggestionComponentQueryBuilderButton,
+      .vibe-sugg-fill {
+        background: transparent !important;
+        border: none !important;
+        color: #e4e4e7 !important;
+        width: 42px !important;
+        height: 42px !important;
+        padding: 0 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        cursor: pointer !important;
+        flex-shrink: 0 !important;
+      }
+      /* Hide ugly blue "Remove" text on every history row; reveal clean monochrome pill on long-press! */
+      .ytSuggestionComponentRemoveLink,
+      .ytSuggestionComponentRemoveLinkDark {
+        display: none !important;
+        color: #f4f4f5 !important;
+        background: #27272a !important;
+        border-radius: 999px !important;
+        padding: 5px 12px !important;
+        margin-right: 6px !important;
+        font-size: 12px !important;
+        font-weight: 600 !important;
+        text-decoration: none !important;
+      }
+      .ytSuggestionComponentSuggestion.vibe-show-remove .ytSuggestionComponentRemoveLink,
+      .ytSuggestionComponentSuggestion.vibe-show-remove .ytSuggestionComponentRemoveLinkDark {
+        display: inline-flex !important;
+      }
+      .ytSuggestionComponentSuggestion.vibe-show-remove .vibe-sugg-fill,
+      .ytSuggestionComponentSuggestion.vibe-show-remove .ytSuggestionComponentQueryBuilderButton {
         display: none !important;
       }
       #vibe-channel-back-btn {
@@ -1704,6 +1876,172 @@ object VibeScripts {
   }
 
   // =========================================================================
+  // 7B. OFFICIAL YOUTUBE-STYLE SEARCH ENHANCER (History clock / Search icon,
+  //     diagonal insert arrow ↖ on history rows, long-press to remove, Search key)
+  // =========================================================================
+  let searchObserverStarted = false;
+  const observedSearchHosts = new WeakSet();
+
+  function makeHistoryClockSvg() {
+    // Official YouTube-style counterclockwise history clock icon (TrustedHTML-safe SVG!)
+    return makeSvgIcon([
+      'M3 12a9 9 0 1 0 3-6.7L3 8',
+      'M3 3v5h5',
+      'M12 7v5l3.5 2'
+    ], 21, 1.85);
+  }
+
+  function makeSearchGlassSvg() {
+    return makeSvgIcon([
+      'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z',
+      'm21 21-4.35-4.35'
+    ], 20, 1.85);
+  }
+
+  function makeDiagonalInsertSvg() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', '24');
+    svg.setAttribute('height', '24');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'currentColor');
+    const p = document.createElementNS(ns, 'path');
+    p.setAttribute('d', 'M16 5H5v11a1 1 0 102 0V8.414l10.293 10.293a1 1 0 101.414-1.414L8.414 7H16a1 1 0 100-2Z');
+    svg.appendChild(p);
+    return svg;
+  }
+
+  function enhanceSearchSuggestions() {
+    try {
+      const inp = document.querySelector('yt-searchbox input.ytSearchboxComponentInput');
+      if (inp) {
+        if (inp.getAttribute('enterkeyhint') !== 'search') {
+          inp.setAttribute('enterkeyhint', 'search');
+        }
+      }
+
+      const box = document.querySelector('.ytSearchboxComponentSuggestionsContainer');
+      if (!box || box.hidden) return;
+
+      const rows = box.querySelectorAll('.ytSuggestionComponentSuggestion');
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const removeLink = row.querySelector('.ytSuggestionComponentRemoveLink');
+        const isHistory = row.classList.contains('ytSuggestionComponentPersonalizedSuggestion') || !!removeLink;
+        const kind = isHistory ? 'history' : 'search';
+
+        // 1) Left monochrome icon (History clock ↺ vs Search glass 🔍)
+        let iconWrap = row.querySelector(':scope > .vibe-sugg-icon');
+        if (!iconWrap) {
+          iconWrap = document.createElement('span');
+          iconWrap.className = 'vibe-sugg-icon';
+          row.insertBefore(iconWrap, row.firstChild);
+        }
+        if (iconWrap.getAttribute('data-kind') !== kind) {
+          while (iconWrap.firstChild) iconWrap.removeChild(iconWrap.firstChild);
+          iconWrap.appendChild(isHistory ? makeHistoryClockSvg() : makeSearchGlassSvg());
+          iconWrap.setAttribute('data-kind', kind);
+          row.classList.remove('vibe-show-remove');
+        }
+
+        // 2) Right diagonal insert arrow (↖) on history rows (YouTube already adds it on autocomplete rows!)
+        const rightBox = row.querySelector('.ytSuggestionComponentRightContainer') || row;
+        const hasNativeArrow = !!row.querySelector('.ytSuggestionComponentQueryBuilderButton');
+        let fillBtn = row.querySelector('.vibe-sugg-fill');
+
+        if (isHistory && !hasNativeArrow) {
+          if (!fillBtn) {
+            fillBtn = document.createElement('button');
+            fillBtn.type = 'button';
+            fillBtn.className = 'vibe-sugg-fill';
+            fillBtn.setAttribute('aria-label', 'Điền vào ô tìm kiếm');
+            fillBtn.appendChild(makeDiagonalInsertSvg());
+            fillBtn.addEventListener('click', (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              ev.stopImmediatePropagation();
+              const txtEl = row.querySelector('.ytSuggestionComponentText');
+              const q = ((txtEl && (txtEl.getAttribute('aria-label') || txtEl.textContent)) || '').trim();
+              const input = document.querySelector('yt-searchbox input.ytSearchboxComponentInput');
+              if (input && q) {
+                input.focus();
+                input.value = q + ' ';
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+              }
+            });
+            rightBox.appendChild(fillBtn);
+          }
+        } else if (fillBtn) {
+          fillBtn.remove();
+        }
+
+        // 3) Long-press on a history row reveals a clean monochrome "Xóa" pill (zero ugly blue "Remove"!)
+        if (isHistory && removeLink && !row.__vibeLpBound) {
+          row.__vibeLpBound = true;
+          let lpTimer = null;
+          row.addEventListener('touchstart', () => {
+            clearTimeout(lpTimer);
+            lpTimer = setTimeout(() => {
+              const allShown = box.querySelectorAll('.ytSuggestionComponentSuggestion.vibe-show-remove');
+              for (let j = 0; j < allShown.length; j++) {
+                if (allShown[j] !== row) allShown[j].classList.remove('vibe-show-remove');
+              }
+              row.classList.toggle('vibe-show-remove');
+            }, 480);
+          }, { passive: true });
+          const clearLp = () => clearTimeout(lpTimer);
+          row.addEventListener('touchmove', clearLp, { passive: true });
+          row.addEventListener('touchend', clearLp, { passive: true });
+          row.addEventListener('touchcancel', clearLp, { passive: true });
+        }
+      }
+    } catch (_) {}
+  }
+
+  function startSearchObserver() {
+    if (searchObserverStarted || !document.body) return;
+    searchObserverStarted = true;
+    try {
+      const obs = new MutationObserver(() => {
+        attachSearchHost(obs);
+        enhanceSearchSuggestions();
+      });
+
+      function attachSearchHost(observer) {
+        const box = document.querySelector('.ytSearchboxComponentSuggestionsContainer');
+        if (box && !observedSearchHosts.has(box)) {
+          observedSearchHosts.add(box);
+          observer.observe(box, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['hidden', 'class']
+          });
+        }
+        const hdr = document.querySelector('ytm-mobile-topbar-renderer header');
+        if (hdr && !observedSearchHosts.has(hdr)) {
+          observedSearchHosts.add(hdr);
+          observer.observe(hdr, {
+            attributes: true,
+            attributeFilter: ['data-mode']
+          });
+        }
+      }
+
+      attachSearchHost(obs);
+      document.addEventListener('click', (e) => {
+        if (e.target && e.target.closest && e.target.closest('ytm-mobile-topbar-renderer, yt-searchbox')) {
+          setTimeout(() => {
+            attachSearchHost(obs);
+            enhanceSearchSuggestions();
+          }, 80);
+          setTimeout(enhanceSearchSuggestions, 260);
+        }
+      }, true);
+    } catch (_) {}
+  }
+
+  // =========================================================================
   // 8. VIDEO GESTURES: DEBOUNCED SMOOTH ±10s SEEK & HOLD 2x (Swipe-down is native Kotlin 90fps!)
   // =========================================================================
   let lastTapTime = 0, lastTapSide = '', accumSeek = 0, seekHideTimer = null;
@@ -2607,6 +2945,8 @@ object VibeScripts {
     injectStyles();
     syncRouteState();
     injectHeaderIcons();
+    startSearchObserver();
+    enhanceSearchSuggestions();
     bindGestures();
     startPanelObserver();
     syncEngagementPanelState();

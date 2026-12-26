@@ -29,6 +29,16 @@ import com.vibecode.vibetube.R
 class LiveChatAdapter : RecyclerView.Adapter<LiveChatAdapter.ChatViewHolder>() {
 
     private val items = ArrayList<LiveChatMessage>(160)
+    private var overlayShadowEnabled: Boolean = false
+    private var fontSizeLevel: Int = 1 // 0 = compact, 1 = normal, 2 = large
+
+    fun setDisplayStyle(overlayShadow: Boolean, fontLevel: Int) {
+        val safeLevel = fontLevel.coerceIn(0, 2)
+        if (overlayShadowEnabled == overlayShadow && fontSizeLevel == safeLevel) return
+        overlayShadowEnabled = overlayShadow
+        fontSizeLevel = safeLevel
+        if (items.isNotEmpty()) notifyDataSetChanged()
+    }
 
     class ChatViewHolder(val root: View) : RecyclerView.ViewHolder(root) {
         val ivAvatar: ImageView = root.findViewById(R.id.ivChatAvatar)
@@ -47,9 +57,38 @@ class LiveChatAdapter : RecyclerView.Adapter<LiveChatAdapter.ChatViewHolder>() {
         val msg = items[position]
         val ctx = holder.root.context
         val density = ctx.resources.displayMetrics.density
-        val avatarPx = (24f * density).toInt().coerceAtLeast(36)
-        val emojiPx = (21f * density).toInt().coerceAtLeast(30)
-        val badgePx = (15f * density).toInt().coerceAtLeast(22)
+        val textSp: Float
+        val avatarDp: Float
+        val emojiDp: Float
+        val padHdp: Float
+        val padVdp: Float
+        when (fontSizeLevel) {
+            0 -> { textSp = 11.5f; avatarDp = 19f; emojiDp = 17f; padHdp = 8f; padVdp = 3.5f }
+            2 -> { textSp = 14.5f; avatarDp = 25f; emojiDp = 22f; padHdp = 12f; padVdp = 6f }
+            else -> { textSp = 13.2f; avatarDp = 22f; emojiDp = 20f; padHdp = 10f; padVdp = 5f }
+        }
+        val avatarPx = (avatarDp * density).toInt().coerceAtLeast(30)
+        val emojiPx = (emojiDp * density).toInt().coerceAtLeast(24)
+        val badgePx = ((emojiDp - 5f) * density).toInt().coerceAtLeast(18)
+
+        holder.root.setPadding(
+            (padHdp * density).toInt(),
+            (padVdp * density).toInt(),
+            (padHdp * density).toInt(),
+            (padVdp * density).toInt()
+        )
+        val avLp = holder.ivAvatar.layoutParams
+        if (avLp.width != avatarPx || avLp.height != avatarPx) {
+            avLp.width = avatarPx
+            avLp.height = avatarPx
+            holder.ivAvatar.layoutParams = avLp
+        }
+        holder.tvMessage.textSize = textSp
+        if (overlayShadowEnabled) {
+            holder.tvMessage.setShadowLayer(3.5f, 0f, 1.5f, Color.argb(235, 0, 0, 0))
+        } else {
+            holder.tvMessage.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+        }
 
         holder.root.setBackgroundColor(
             when {
