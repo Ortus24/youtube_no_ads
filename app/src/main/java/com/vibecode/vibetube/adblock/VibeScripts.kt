@@ -49,6 +49,11 @@ object VibeScripts {
     return !CFG.isBehindBrowse && (window.location.pathname || '').startsWith('/watch');
   }
 
+  function isShortsRoute() {
+    const p = window.location.pathname || '/';
+    return !CFG.isBehindBrowse && (p === '/shorts' || p.startsWith('/shorts/'));
+  }
+
   function isChannelPath(path) {
     const p = (path || '/').replace(/\/+$/, '') || '/';
     return (
@@ -71,6 +76,9 @@ object VibeScripts {
 
   if (isWatchRoute()) {
     setHtmlClass('vibe-on-watch', true);
+  }
+  if (isShortsRoute()) {
+    setHtmlClass('vibe-on-shorts', true);
   }
   if (isChannelRoute()) {
     setHtmlClass('vibe-on-channel', true);
@@ -741,6 +749,31 @@ object VibeScripts {
         line-height: 1.35;
       }
 
+      /* Fix Shorts 125%+ horizontal zoom/crop on tall 20:9 phones: fit full video width cleanly inside screen! */
+      html.vibe-on-shorts .html5-video-container {
+        width: 100% !important;
+        height: 100% !important;
+        background: #000000 !important;
+      }
+      html.vibe-on-shorts video.video-stream,
+      html.vibe-on-shorts .html5-video-container video {
+        width: 100% !important;
+        height: 100% !important;
+        left: 0 !important;
+        top: 0 !important;
+        right: 0 !important;
+        bottom: 0 !important;
+        object-fit: contain !important;
+        object-position: center center !important;
+      }
+      html.vibe-on-shorts .ytm-reel-player-poster,
+      html.vibe-on-shorts .shorts-video-poster,
+      html.vibe-on-shorts .ytp-cued-thumbnail-overlay-image {
+        object-fit: contain !important;
+        background-size: contain !important;
+        background-color: #000000 !important;
+      }
+
       /* Classic YouTube Red Progress Bar */
       .ytp-play-progress,
       .progress-bar-played,
@@ -937,6 +970,7 @@ object VibeScripts {
       const rootObs = new MutationObserver(() => {
         if (document.documentElement) {
           if (isWatchRoute()) setHtmlClass('vibe-on-watch', true);
+          if (isShortsRoute()) setHtmlClass('vibe-on-shorts', true);
           if (isChannelRoute()) setHtmlClass('vibe-on-channel', true);
           if (injectStyles()) rootObs.disconnect();
         }
@@ -1108,6 +1142,7 @@ object VibeScripts {
     const onShorts = !CFG.isBehindBrowse && (path === '/shorts' || path.startsWith('/shorts/'));
     const onChannel = isChannelPath(path);
     setHtmlClass('vibe-on-watch', onWatch);
+    setHtmlClass('vibe-on-shorts', onShorts);
     setHtmlClass('vibe-on-channel', onChannel);
     injectStyles();
 
