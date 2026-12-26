@@ -13,8 +13,8 @@ android {
         applicationId = "com.vibecode.vibetube"
         minSdk = 26
         targetSdk = 34
-        versionCode = 25
-        versionName = "3.25.0"
+        versionCode = 27
+        versionName = "3.27.0"
     }
 
     buildTypes {
@@ -56,4 +56,5 @@ dependencies {
     implementation("androidx.media:media:1.7.0")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
     implementation("androidx.cardview:cardview:1.0.0")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
 }

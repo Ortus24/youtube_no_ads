@@ -16,6 +16,11 @@
     <string name="action_close">Đóng cửa sổ nhỏ</string>
     <string name="action_stop_bg">Tắt ứng dụng chạy ngầm</string>
     <string name="live_chat_title">Trò chuyện trực tiếp</string>
+    <string name="live_chat_mode_live">Trực tiếp ▾</string>
+    <string name="live_chat_mode_top">Hàng đầu ▾</string>
+    <string name="live_chat_input_hint">Nhắn tin trực tiếp...</string>
+    <string name="live_chat_send">Gửi bình luận</string>
+    <string name="live_chat_jump_bottom">Tin nhắn mới ↓</string>
 
     <string name="sleep_timer_title">Hẹn giờ tắt ứng dụng</string>
     <string name="sleep_timer_desc">Tự động dừng phát và tắt app khi hết giờ hoặc hết video</string>
@@ -28,7 +33,7 @@
     <string name="sleep_opt_60m">60 phút (1 tiếng)</string>
     <string name="sleep_opt_custom">Tùy chỉnh thời gian...</string>
 
-    <string name="settings_title">Cài đặt VibeTube v3.25</string>
+    <string name="settings_title">Cài đặt VibeTube v3.27</string>
     <string name="settings_blocked_summary">Đã chặn %1$d quảng cáo · Đồng bộ 100%% tài khoản YouTube</string>
 
     <string name="setting_adblock">Chặn quảng cáo YouTube</string>

@@ -1027,6 +1027,8 @@ object VibeScripts {
     return false;
   }
 
+  let lastPrefetchedLiveVid = '';
+
   function ensureLiveChatCard() {
     try {
       if (CFG.isBehindBrowse) return;
@@ -1035,6 +1037,14 @@ object VibeScripts {
       if (!isWatchRoute() || !vid || !isCurrentVideoLive()) {
         if (existing) existing.remove();
         return;
+      }
+      if (vid !== lastPrefetchedLiveVid) {
+        lastPrefetchedLiveVid = vid;
+        try {
+          if (window.VibeBridge && window.VibeBridge.onLiveStreamDetected) {
+            window.VibeBridge.onLiveStreamDetected(vid);
+          }
+        } catch (_) {}
       }
       const meta = document.querySelector('ytm-slim-video-metadata-section-renderer');
       if (!meta || !meta.parentNode) return;
@@ -2258,158 +2268,6 @@ object VibeScripts {
   }
 
   setInterval(lightweightTick, CFG.isBehindBrowse ? 2500 : 1000);
-})();
-        """.trimIndent()
-    }
-
-    /**
-     * Clean mobile-fit viewport + pure AMOLED dark styling + Real-time-only filter
-     * (hides all historical backfill messages on open and shows ONLY brand-new live messages!).
-     */
-    fun buildLiveChatScript(): String {
-        return """
-(function() {
-  'use strict';
-  if (window.__VIBE_LIVECHAT_INIT__) return;
-  window.__VIBE_LIVECHAT_INIT__ = true;
-
-  let liveReady = false;
-  let settleTimer = null;
-
-  if (document.documentElement) {
-    document.documentElement.classList.add('vibe-chat-initializing');
-  }
-
-  function applyChatFit() {
-    try {
-      if (document.head && !document.getElementById('vibe-chat-vp')) {
-        const m = document.createElement('meta');
-        m.id = 'vibe-chat-vp';
-        m.name = 'viewport';
-        m.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no';
-        document.head.appendChild(m);
-      }
-      const parent = document.head || document.documentElement;
-      if (parent && !document.getElementById('vibe-chat-style')) {
-        const st = document.createElement('style');
-        st.id = 'vibe-chat-style';
-        st.textContent = `
-          html, body, yt-live-chat-app, yt-live-chat-renderer, #chat-messages, #contents {
-            background: #000000 !important;
-            background-color: #000000 !important;
-            max-width: 100vw !important;
-            overflow-x: hidden !important;
-          }
-          yt-live-chat-header-renderer {
-            background: #0b0b0e !important;
-            min-height: 38px !important;
-            padding: 4px 10px !important;
-          }
-          #input-panel, yt-live-chat-message-input-renderer {
-            background: #0b0b0e !important;
-          }
-          #overflow, #close-button, yt-live-chat-header-renderer #action-buttons {
-            display: none !important;
-          }
-          /* Hide historical backfill messages from before user opened chat */
-          html.vibe-chat-initializing yt-live-chat-item-list-renderer #items {
-            opacity: 0 !important;
-          }
-          .vibe-old-chat-msg {
-            display: none !important;
-          }
-          #vibe-chat-wait {
-            padding: 24px 16px;
-            text-align: center;
-            color: #71717a;
-            font-family: Roboto, sans-serif;
-            font-size: 13px;
-            line-height: 1.4;
-          }
-        `;
-        parent.appendChild(st);
-      }
-    } catch (_) {}
-  }
-
-  function ensureWaitBanner(itemsEl) {
-    try {
-      const scroller = itemsEl && itemsEl.parentElement;
-      if (!scroller) return;
-      const hasVisible = Array.prototype.some.call(
-        itemsEl.children,
-        el => !el.classList.contains('vibe-old-chat-msg')
-      );
-      let banner = document.getElementById('vibe-chat-wait');
-      if (hasVisible) {
-        if (banner) banner.remove();
-      } else if (!banner) {
-        banner = document.createElement('div');
-        banner.id = 'vibe-chat-wait';
-        banner.textContent = 'Đang kết nối trò chuyện trực tiếp... Tin nhắn mới sẽ hiển thị tại đây.';
-        scroller.insertBefore(banner, itemsEl);
-      }
-    } catch (_) {}
-  }
-
-  function hideExistingMessages(itemsEl) {
-    if (!itemsEl) return;
-    const kids = itemsEl.children;
-    for (let i = 0; i < kids.length; i++) {
-      kids[i].classList.add('vibe-old-chat-msg');
-    }
-    ensureWaitBanner(itemsEl);
-  }
-
-  window.__VIBE_CLEAR_OLD_CHAT__ = function() {
-    try {
-      const itemsEl = document.querySelector('yt-live-chat-item-list-renderer #items');
-      if (itemsEl) hideExistingMessages(itemsEl);
-    } catch (_) {}
-  };
-
-  function attachRealtimeFilter() {
-    applyChatFit();
-    const itemsEl = document.querySelector('yt-live-chat-item-list-renderer #items');
-    if (!itemsEl) {
-      setTimeout(attachRealtimeFilter, 80);
-      return;
-    }
-    if (itemsEl.__vibeRtHooked) return;
-    itemsEl.__vibeRtHooked = true;
-
-    hideExistingMessages(itemsEl);
-
-    const armLive = () => {
-      clearTimeout(settleTimer);
-      settleTimer = setTimeout(() => {
-        liveReady = true;
-        if (document.documentElement) {
-          document.documentElement.classList.remove('vibe-chat-initializing');
-        }
-        ensureWaitBanner(itemsEl);
-      }, 360);
-    };
-    armLive();
-
-    const obs = new MutationObserver(() => {
-      if (!liveReady) {
-        hideExistingMessages(itemsEl);
-        armLive();
-      } else {
-        const w = document.getElementById('vibe-chat-wait');
-        if (w) w.remove();
-      }
-    });
-    obs.observe(itemsEl, { childList: true });
-  }
-
-  applyChatFit();
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', attachRealtimeFilter, { once: true });
-  } else {
-    attachRealtimeFilter();
-  }
 })();
         """.trimIndent()
     }
