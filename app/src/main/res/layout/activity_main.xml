@@ -3,8 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/rootContainer"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@color/bg_amoled">
+    android:layout_height="match_parent">
 
     <!-- LAYER 1: Behind Browse Feed (Revealed smoothly when video is minimized to bottom-right!) -->
     <androidx.swiperefreshlayout.widget.SwipeRefreshLayout

@@ -79,12 +79,29 @@ object ChatImageCache {
                     return
                 }
             }
+            bitmapCache.get(key)?.let {
+                onLoaded(it)
+                return
+            }
         }
 
         val callbacks = mutableListOf(onLoaded)
         val prev = inFlight.putIfAbsent(key, callbacks)
         if (prev != null) {
-            synchronized(prev) { prev.add(onLoaded) }
+            var attached = false
+            synchronized(prev) {
+                if (inFlight[key] === prev) {
+                    prev.add(onLoaded)
+                    attached = true
+                }
+            }
+            if (attached) return
+            bitmapCache.get(key)?.let {
+                onLoaded(it)
+                return
+            }
+            // Previous download just finished without caching (e.g. error) -> retry cleanly once
+            load(url, circular, targetPx, onLoaded)
             return
         }
 
@@ -127,8 +144,8 @@ object ChatImageCache {
         return bmp
     }
 
-    fun toInlineDrawable(bmp: Bitmap, sizePx: Int): Drawable {
-        return BitmapDrawable(null, bmp).apply {
+    fun toInlineDrawable(resources: android.content.res.Resources, bmp: Bitmap, sizePx: Int): Drawable {
+        return BitmapDrawable(resources, bmp).apply {
             setBounds(0, 0, sizePx, sizePx)
         }
     }
@@ -169,7 +186,10 @@ object ChatImageCache {
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "Mozilla/5.0")
             }
-            if (conn.responseCode !in 200..299) return null
+            if (conn.responseCode !in 200..299) {
+                try { conn.errorStream?.close() } catch (_: Exception) {}
+                return null
+            }
             val raw = conn.inputStream.use { BitmapFactory.decodeStream(it) } ?: return null
             val scaled = if (raw.width > maxPx || raw.height > maxPx) {
                 val ratio = minOf(maxPx.toFloat() / raw.width, maxPx.toFloat() / raw.height)

@@ -1384,6 +1384,7 @@ object VibeScripts {
       const wasWatch = lastRouteKey.startsWith('/watch');
       lastRouteKey = routeKey;
 
+      const vidChanged = onWatch && vid && vid !== lastWatchVid;
       if (onWatch && vid !== lastWatchVid) {
         hideSpaLoaderNow();
         lastWatchVid = vid;
@@ -1405,7 +1406,7 @@ object VibeScripts {
       if (!CFG.isBehindBrowse) {
         try {
           if (window.VibeBridge && window.VibeBridge.onRouteChanged) {
-            window.VibeBridge.onRouteChanged(onWatch, onShorts, !wasWatch && onWatch);
+            window.VibeBridge.onRouteChanged(onWatch, onShorts, (!wasWatch && onWatch) || !!vidChanged);
           }
         } catch (_) {}
       }
@@ -1880,6 +1881,8 @@ object VibeScripts {
   //     diagonal insert arrow ↖ on history rows, long-press to remove, Search key)
   // =========================================================================
   let searchObserverStarted = false;
+  let isEnhancingSearch = false;
+  let searchEnhanceQueued = false;
   const observedSearchHosts = new WeakSet();
 
   function makeHistoryClockSvg() {
@@ -1912,6 +1915,8 @@ object VibeScripts {
   }
 
   function enhanceSearchSuggestions() {
+    if (isEnhancingSearch) return;
+    isEnhancingSearch = true;
     try {
       const inp = document.querySelector('yt-searchbox input.ytSearchboxComponentInput');
       if (inp) {
@@ -1995,7 +2000,19 @@ object VibeScripts {
           row.addEventListener('touchcancel', clearLp, { passive: true });
         }
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      isEnhancingSearch = false;
+    }
+  }
+
+  function scheduleSearchEnhance() {
+    if (searchEnhanceQueued) return;
+    searchEnhanceQueued = true;
+    requestAnimationFrame(() => {
+      searchEnhanceQueued = false;
+      enhanceSearchSuggestions();
+    });
   }
 
   function startSearchObserver() {
@@ -2003,8 +2020,9 @@ object VibeScripts {
     searchObserverStarted = true;
     try {
       const obs = new MutationObserver(() => {
+        if (isEnhancingSearch) return;
         attachSearchHost(obs);
-        enhanceSearchSuggestions();
+        scheduleSearchEnhance();
       });
 
       function attachSearchHost(observer) {
@@ -2201,13 +2219,15 @@ object VibeScripts {
 
     function endTouch() {
       clearTimeout(longPressTimer);
-      setTimeout(syncEngagementPanelState, 120);
-      setTimeout(syncEngagementPanelState, 420);
-      setTimeout(syncWebOverlayState, 80);
-      setTimeout(syncWebOverlayState, 240);
+      if (isWatchRoute()) {
+        setTimeout(syncEngagementPanelState, 120);
+        setTimeout(syncEngagementPanelState, 420);
+        setTimeout(syncWebOverlayState, 80);
+        setTimeout(syncWebOverlayState, 240);
+      }
       if (isBoosting2x) {
         isBoosting2x = false;
-        const v = document.querySelector('video');
+        const v = getActiveVideo();
         if (v) v.playbackRate = savedRate;
         const sb = document.getElementById('vibe-speed-badge');
         if (sb) sb.style.display = 'none';
@@ -2377,13 +2397,19 @@ object VibeScripts {
     if (CFG.isBehindBrowse || panelObserverStarted || !document.body) return;
     panelObserverStarted = true;
     try {
-      const syncAll = () => {
-        syncEngagementPanelState();
-        syncWebOverlayState();
-      };
+      let panelSyncQueued = false;
       const obs = new MutationObserver(() => {
-        attachDynamicOverlayHosts(obs);
-        syncAll();
+        if (!isWatchRoute() && !lastWebOverlayOpen && (lastPanelKey === '' || lastPanelKey === '0|0')) {
+          return;
+        }
+        if (panelSyncQueued) return;
+        panelSyncQueued = true;
+        requestAnimationFrame(() => {
+          panelSyncQueued = false;
+          attachDynamicOverlayHosts(obs);
+          syncEngagementPanelState();
+          syncWebOverlayState();
+        });
       });
 
       function attachDynamicOverlayHosts(observer) {

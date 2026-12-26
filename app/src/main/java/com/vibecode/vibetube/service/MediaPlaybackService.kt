@@ -147,13 +147,6 @@ class MediaPlaybackService : Service() {
                     R.drawable.ic_close
                 ).build()
             )
-            .addCustomAction(
-                PlaybackStateCompat.CustomAction.Builder(
-                    ACTION_FORWARD,
-                    getString(R.string.action_forward),
-                    R.drawable.ic_forward_10
-                ).build()
-            )
 
         mediaSession.setPlaybackState(stateBuilder.build())
 
@@ -204,6 +197,7 @@ class MediaPlaybackService : Service() {
         val togglePending = serviceActionPendingIntent(ACTION_TOGGLE_PLAY, 2)
         val forwardPending = serviceActionPendingIntent(ACTION_FORWARD, 3)
         val closePending = serviceActionPendingIntent(ACTION_CLOSE_APP, 4)
+        val dismissPending = serviceActionPendingIntent(ACTION_STOP, 5)
 
         val playPauseIcon = if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play
         val playPauseLabel = if (isPlaying) getString(R.string.action_pause) else getString(R.string.action_play)
@@ -213,7 +207,7 @@ class MediaPlaybackService : Service() {
             .setContentTitle(currentTitle)
             .setContentText(currentChannel)
             .setContentIntent(contentPending)
-            .setDeleteIntent(closePending)
+            .setDeleteIntent(dismissPending)
             .setOngoing(isPlaying)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

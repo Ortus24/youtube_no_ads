@@ -34,6 +34,7 @@ import android.util.Rational
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
@@ -490,12 +491,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun installDocumentStartScripts() {
-        mainScriptHandler?.remove()
-        mainScriptHandler = null
-        behindScriptHandler?.remove()
-        behindScriptHandler = null
-
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            mainScriptHandler?.remove()
+            mainScriptHandler = null
+            behindScriptHandler?.remove()
+            behindScriptHandler = null
+
             val allowedOrigins = setOf(
                 "https://m.youtube.com",
                 "https://www.youtube.com",
@@ -2361,10 +2362,11 @@ class MainActivity : AppCompatActivity() {
     // =========================================================================
 
     private fun buildSleepAlarmPendingIntent(): PendingIntent {
-        val intent = Intent(this, MediaPlaybackService::class.java).apply {
-            action = MediaPlaybackService.ACTION_CLOSE_APP
+        val intent = Intent(MediaPlaybackService.BROADCAST_MEDIA_CONTROL).apply {
+            setPackage(packageName)
+            putExtra(MediaPlaybackService.EXTRA_CONTROL_ACTION, MediaPlaybackService.ACTION_CLOSE_APP)
         }
-        return PendingIntent.getService(
+        return PendingIntent.getBroadcast(
             this,
             909,
             intent,
@@ -2784,6 +2786,7 @@ class MainActivity : AppCompatActivity() {
             positionMs: Long,
             durationMs: Long
         ) {
+            val prevVideoId = currentVideoId
             hasActiveVideo = hasVideo
             isVideoPlaying = playing
             if (hasVideo && videoId.isNotBlank()) currentVideoId = videoId
@@ -2792,8 +2795,19 @@ class MainActivity : AppCompatActivity() {
             if (channel.isNotBlank()) currentChannelName = channel
             currentPositionMs = positionMs.coerceAtLeast(0L)
             if (durationMs > 0L) currentDurationMs = durationMs
+            val videoSwitched = hasVideo && videoId.isNotBlank() && prevVideoId.isNotBlank() && videoId != prevVideoId
 
             runOnUiThread {
+                if (videoSwitched) {
+                    isEngagementPanelOpen = false
+                    isEngagementPanelFullscreen = false
+                    isWebOverlayOpen = false
+                    if (liveChatVideoId.isNotBlank() && liveChatVideoId != videoId) {
+                        closeLiveChat(unload = true)
+                    } else {
+                        updateFullscreenChatToggleVisibility()
+                    }
+                }
                 binding.btnMiniPlayPause.setImageResource(
                     if (playing) R.drawable.ic_pause else R.drawable.ic_play
                 )
@@ -2805,6 +2819,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun destroyWebViewSafely(wv: WebView) {
+        try {
+            wv.stopLoading()
+            wv.loadUrl("about:blank")
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.removeAllViews()
+            wv.destroy()
+        } catch (_: Exception) {}
+    }
+
     override fun onDestroy() {
         cancelSleepAlarm()
         prefs.flushBlockedAds()
@@ -2814,8 +2838,8 @@ class MainActivity : AppCompatActivity() {
         try { unregisterReceiver(mediaControlReceiver) } catch (_: Exception) {}
         stopBackgroundService()
         liveChatClient.destroy()
-        binding.webView.destroy()
-        binding.behindWebView.destroy()
+        destroyWebViewSafely(binding.webView)
+        destroyWebViewSafely(binding.behindWebView)
         super.onDestroy()
     }
 

@@ -75,6 +75,8 @@ class LiveChatClient(
     @Volatile private var sendParams: String? = null
     @Volatile private var isLiveMode: Boolean = true
     @Volatile private var currentViewerCount: String = ""
+    @Volatile private var consecutiveErrors: Int = 0
+    @Volatile private var missingContCount: Int = 0
 
     // Prefetched initial continuation for the currently open livestream -> makes tapping "Mở chat" instant!
     @Volatile private var prefetchedVideoId: String = ""
@@ -108,6 +110,8 @@ class LiveChatClient(
         sendParams = null
         isLiveMode = true
         currentViewerCount = ""
+        consecutiveErrors = 0
+        missingContCount = 0
         synchronized(seenIds) { seenIds.clear() }
 
         postStatus(loading = true, statusText = "Đang kết nối trò chuyện trực tiếp...")
@@ -314,11 +318,15 @@ class LiveChatClient(
             })
             if (gen != sessionGen.get() || !isRunning.get()) return
             if (resp != null) {
+                consecutiveErrors = 0
                 val parsed = parseLiveChatResponse(resp)
                 if (!parsed.nextContinuation.isNullOrBlank()) {
                     activeContinuation = parsed.nextContinuation
+                    missingContCount = 0
+                } else {
+                    missingContCount++
                 }
-                if (!parsed.sendParams.isNullOrBlank() && sendParams.isNullOrBlank()) {
+                if (!parsed.sendParams.isNullOrBlank()) {
                     sendParams = parsed.sendParams
                 }
                 val fresh = filterNewMessages(parsed.messages)
@@ -329,14 +337,23 @@ class LiveChatClient(
                         listener.onMessagesReceived(fresh, isInitialBatch = false)
                     }
                 }
-                // Keep poll cadence snappy (1.2s–1.8s) so drip-feed queue flows continuously with zero 5s freezes!
+                // Stop polling cleanly if stream ended (no next continuation across 2 polls)
+                if (missingContCount >= 2 && fresh.isEmpty()) {
+                    postStatus(loading = false, statusText = "Buổi trò chuyện trực tiếp đã kết thúc.")
+                    return
+                }
+                // Keep poll cadence snappy (1.35s–2s) so drip-feed queue flows continuously with zero 5s freezes!
                 val nextDelay = if (fresh.isNotEmpty()) 1350L else parsed.timeoutMs.coerceIn(1400L, 2000L)
                 scheduleNextPoll(gen, nextDelay)
             } else {
-                scheduleNextPoll(gen, 2600L)
+                consecutiveErrors = (consecutiveErrors + 1).coerceAtMost(5)
+                val backoffMs = (2200L * consecutiveErrors).coerceAtMost(10000L)
+                scheduleNextPoll(gen, backoffMs)
             }
         } catch (_: Exception) {
-            scheduleNextPoll(gen, 3000L)
+            consecutiveErrors = (consecutiveErrors + 1).coerceAtMost(5)
+            val backoffMs = (2400L * consecutiveErrors).coerceAtMost(10000L)
+            scheduleNextPoll(gen, backoffMs)
         }
     }
 
@@ -729,16 +746,12 @@ class LiveChatClient(
             conn.outputStream.use { it.write(bytes) }
 
             val code = conn.responseCode
-            if (code !in 200..299) return null
-            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { br ->
-                val sb = StringBuilder()
-                var line = br.readLine()
-                while (line != null) {
-                    sb.append(line)
-                    line = br.readLine()
-                }
-                JSONObject(sb.toString())
+            if (code !in 200..299) {
+                try { conn.errorStream?.close() } catch (_: Exception) {}
+                return null
             }
+            val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            JSONObject(text)
         } catch (_: Exception) {
             null
         } finally {

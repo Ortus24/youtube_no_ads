@@ -37,7 +37,7 @@ class LiveChatAdapter : RecyclerView.Adapter<LiveChatAdapter.ChatViewHolder>() {
         if (overlayShadowEnabled == overlayShadow && fontSizeLevel == safeLevel) return
         overlayShadowEnabled = overlayShadow
         fontSizeLevel = safeLevel
-        if (items.isNotEmpty()) notifyDataSetChanged()
+        if (items.isNotEmpty()) notifyItemRangeChanged(0, items.size)
     }
 
     class ChatViewHolder(val root: View) : RecyclerView.ViewHolder(root) {
@@ -183,7 +183,7 @@ class LiveChatAdapter : RecyclerView.Adapter<LiveChatAdapter.ChatViewHolder>() {
                 val pos = ssb.length
                 ssb.append("\uFFFC")
                 ssb.setSpan(
-                    ImageSpan(ChatImageCache.toInlineDrawable(cached, badgePx), align),
+                    ImageSpan(ChatImageCache.toInlineDrawable(ctx.resources, cached, badgePx), align),
                     pos,
                     pos + 1,
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
@@ -210,7 +210,7 @@ class LiveChatAdapter : RecyclerView.Adapter<LiveChatAdapter.ChatViewHolder>() {
                         val pos = ssb.length
                         ssb.append("\uFFFC")
                         ssb.setSpan(
-                            ImageSpan(ChatImageCache.toInlineDrawable(cached, emojiPx), align),
+                            ImageSpan(ChatImageCache.toInlineDrawable(ctx.resources, cached, emojiPx), align),
                             pos,
                             pos + 1,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
