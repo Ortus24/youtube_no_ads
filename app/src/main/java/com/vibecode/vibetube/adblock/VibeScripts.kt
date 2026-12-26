@@ -498,6 +498,20 @@ object VibeScripts {
         padding: 0 !important;
       }
 
+      /* Hide disabled "Comments are turned off. Learn more" cards so users never mis-tap into Google Help/Terms */
+      html.vibe-on-watch ytm-item-section-renderer:has(yt-comments-entry-point-message-view-model a[href*="support.google.com"]),
+      html.vibe-on-watch ytm-item-section-renderer:has(ytm-comments-entry-point-header-renderer a[href*="support.google.com"]),
+      html.vibe-on-watch ytm-item-section-renderer:has(a[href*="support.google.com/youtube/answer/9706180"]),
+      html.vibe-on-watch yt-video-metadata-carousel-view-model:has(yt-comments-entry-point-message-view-model a[href*="support.google.com"]),
+      html.vibe-on-watch yt-comments-entry-point-message-view-model:has(a[href*="support.google.com"]),
+      html.vibe-on-watch ytm-comments-entry-point-header-renderer:has(a[href*="support.google.com"]) {
+        display: none !important;
+        height: 0 !important;
+        min-height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+
       /* Instant tactile press feedback & smooth SPA Skeleton Shimmer (Zero lag on T606!) */
       yt-tab-shape,
       [role="tab"],
@@ -1149,6 +1163,36 @@ object VibeScripts {
         }
       }
       ensureLiveChatCard();
+      hideDisabledCommentsCard();
+    } catch (_) {}
+  }
+
+  function hideDisabledCommentsCard() {
+    try {
+      const nodes = document.querySelectorAll(
+        'yt-comments-entry-point-message-view-model, ytm-comments-entry-point-header-renderer'
+      );
+      for (let i = 0; i < nodes.length; i++) {
+        const el = nodes[i];
+        const txt = (el.textContent || '').toLowerCase();
+        const hasSupportLink = !!el.querySelector('a[href*="support.google.com"]');
+        const isTurnedOff =
+          hasSupportLink ||
+          txt.includes('comments are turned off') ||
+          txt.includes('comments are paused') ||
+          txt.includes('bình luận đã bị tắt') ||
+          txt.includes('bình luận đã tắt') ||
+          txt.includes('bình luận bị tắt') ||
+          txt.includes('tắt tính năng bình luận');
+        if (isTurnedOff) {
+          const host = el.closest('ytm-item-section-renderer') ||
+            el.closest('yt-video-metadata-carousel-view-model') ||
+            el;
+          if (host && host.style.display !== 'none') {
+            host.style.setProperty('display', 'none', 'important');
+          }
+        }
+      }
     } catch (_) {}
   }
 
