@@ -334,12 +334,9 @@ class LiveChatClient(
     }
 
     private fun trimSeenSet() {
-        while (seenIds.size > 500) {
-            val it = seenIds.iterator()
-            if (it.hasNext()) {
-                it.next()
-                it.remove()
-            } else break
+        val it = seenIds.iterator()
+        while (seenIds.size > 500 && it.hasNext()) {
+            it.next().let { _ -> it.remove() }
         }
     }
 

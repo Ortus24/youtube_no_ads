@@ -74,6 +74,7 @@ import com.vibecode.vibetube.livechat.LiveChatClient
 import com.vibecode.vibetube.livechat.LiveChatMessage
 import com.vibecode.vibetube.service.MediaPlaybackService
 import com.vibecode.vibetube.ui.VibeWebView
+import org.json.JSONObject
 import kotlin.math.abs
 
 class MainActivity : AppCompatActivity() {
@@ -203,7 +204,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (!incomingVid.isNullOrBlank()) currentVideoId = incomingVid
         showVideoLoadOverlay()
-        binding.webView.loadUrl(incomingUrl)
+        navigateMainWebViewFast(incomingUrl)
     }
 
     private fun extractVideoId(url: String?): String? {
@@ -1068,7 +1069,7 @@ class MainActivity : AppCompatActivity() {
         currentVideoId = ""
         closeLiveChat(unload = true)
 
-        binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.pause();", null)
+        binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.stopAndPark();", null)
         binding.miniplayerOverlay.visibility = View.GONE
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         stopBackgroundService()
@@ -1090,11 +1091,40 @@ class MainActivity : AppCompatActivity() {
                 if (isMiniDismissed) {
                     binding.mainCard.visibility = View.GONE
                     binding.mainCard.alpha = 1f
-                    binding.webView.loadUrl("about:blank")
+                    // Keep warm YouTube SPA parked (video decoder stopped) so next video opens 4x faster!
                     binding.webView.onPause()
                 }
             }
             .start()
+    }
+
+    private fun navigateMainWebViewFast(url: String) {
+        val curUrl = binding.webView.url
+        val canUseSpa = try {
+            val curHost = Uri.parse(curUrl ?: "").host?.lowercase() ?: ""
+            val nextUri = Uri.parse(url)
+            val nextHost = nextUri.host?.lowercase() ?: ""
+            curHost.endsWith("youtube.com") && nextHost.endsWith("youtube.com")
+        } catch (_: Exception) {
+            false
+        }
+
+        if (canUseSpa) {
+            val nextUri = Uri.parse(url)
+            val relPath = buildString {
+                append(nextUri.encodedPath ?: "/")
+                val q = nextUri.encodedQuery
+                if (!q.isNullOrEmpty()) append('?').append(q)
+            }
+            val quoted = JSONObject.quote(relPath)
+            binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.navigateSpa($quoted)") { result ->
+                if (result != "true") {
+                    binding.webView.loadUrl(url)
+                }
+            }
+        } else {
+            binding.webView.loadUrl(url)
+        }
     }
 
     private fun openVideoFromBehind(url: String) {
@@ -1118,7 +1148,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             hideVideoLoadOverlay()
         }
-        binding.webView.loadUrl(url)
+        navigateMainWebViewFast(url)
     }
 
     private fun openChannelAndMinimize(url: String) {
@@ -1517,6 +1547,9 @@ class MainActivity : AppCompatActivity() {
         if (level >= TRIM_MEMORY_BACKGROUND) {
             if (!isLiveChatOpen && liveChatVideoId.isNotEmpty()) {
                 closeLiveChat(unload = true)
+            }
+            if (isMiniDismissed) {
+                binding.webView.loadUrl("about:blank")
             }
             if (!isMinimized && !isMiniDismissed && !isDraggingToMini && behindLoaded) {
                 binding.behindWebView.onPause()

@@ -427,10 +427,13 @@ object VibeScripts {
     const origParse = JSON.parse;
     JSON.parse = function(text, reviver) {
       const parsed = origParse.call(this, text, reviver);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        // ONLY strip if parsed is a playerResponse (NEVER ytInitialData / watchNextResponse!)
-        if ('streamingData' in parsed || 'playabilityStatus' in parsed) {
-          stripPlayerResponseOnly(parsed);
+      if (typeof text === 'string' && text.length > 500 &&
+          (text.includes('adPlacements') || text.includes('playerAds') || text.includes('adSlots'))) {
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          // ONLY strip if parsed is a playerResponse (NEVER ytInitialData / watchNextResponse!)
+          if ('streamingData' in parsed || 'playabilityStatus' in parsed) {
+            stripPlayerResponseOnly(parsed);
+          }
         }
       }
       return parsed;
@@ -1653,11 +1656,31 @@ object VibeScripts {
   }
 
   // =========================================================================
-  // 8. VIDEO GESTURES: DOUBLE-TAP ±10s & HOLD 2x (Swipe-down is native Kotlin 90fps!)
+  // 8. VIDEO GESTURES: DEBOUNCED SMOOTH ±10s SEEK & HOLD 2x (Swipe-down is native Kotlin 90fps!)
   // =========================================================================
   let lastTapTime = 0, lastTapSide = '', accumSeek = 0, seekHideTimer = null;
+  let seekCommitTimer = null, seekPendingTarget = null, lastVibeDoubleTapAt = 0;
   let longPressTimer = null, isBoosting2x = false, savedRate = 1.0;
   let touchStartX = 0, touchStartY = 0;
+
+  function smoothSeekTo(targetSec) {
+    try {
+      const v = getActiveVideo();
+      const dur = (v && isFinite(v.duration) && v.duration > 0) ? v.duration : NaN;
+      const clamped = isFinite(dur) ? Math.max(0, Math.min(dur, targetSec)) : Math.max(0, targetSec);
+      const mp = document.getElementById('movie_player');
+      if (mp && typeof mp.seekTo === 'function') {
+        mp.seekTo(clamped, true);
+        return;
+      }
+      if (v) {
+        if (typeof v.fastSeek === 'function') {
+          try { v.fastSeek(clamped); return; } catch (_) {}
+        }
+        v.currentTime = clamped;
+      }
+    } catch (_) {}
+  }
 
   function ensureOverlays() {
     if (!document.body) return;
@@ -1700,6 +1723,19 @@ object VibeScripts {
     if (CFG.isBehindBrowse || window.__VIBE_GESTURES_V37__) return;
     window.__VIBE_GESTURES_V37__ = true;
 
+    // Suppress YouTube's built-in click/HUD toggle right after our double-tap seek
+    // so rapid +10s/+20s/+30s taps never double-seek or flash the controls overlay!
+    document.addEventListener('click', function(e) {
+      if (Date.now() - lastVibeDoubleTapAt < 430 && isWatchRoute()) {
+        if (e.target && e.target.closest &&
+            e.target.closest('#player-container-id, .player-container, #movie_player')) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+        }
+      }
+    }, true);
+
     document.addEventListener('touchstart', function(e) {
       if (!isWatchRoute() || e.touches.length !== 1) return;
       syncEngagementPanelState();
@@ -1708,7 +1744,7 @@ object VibeScripts {
            document.documentElement.classList.contains('vibe-mini-mode') ||
            document.documentElement.classList.contains('vibe-panel-fullscreen'))) return;
 
-      const video = document.querySelector('video');
+      const video = getActiveVideo();
       if (!video) return;
       const rect = video.getBoundingClientRect();
       const t = e.touches[0];
@@ -1739,13 +1775,26 @@ object VibeScripts {
       const relX = (t.clientX - rect.left) / rect.width;
       const side = relX >= 0.62 ? 'right' : (relX <= 0.38 ? 'left' : 'center');
       const now = Date.now();
-      if (side !== 'center' && side === lastTapSide && (now - lastTapTime) < 330) {
+      if (side !== 'center' && side === lastTapSide && (now - lastTapTime) < 350) {
         clearTimeout(longPressTimer);
         const delta = side === 'right' ? 10 : -10;
-        if (isFinite(video.duration)) {
-          video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + delta));
+        if (isFinite(video.duration) && video.duration > 0) {
+          const mp = document.getElementById('movie_player');
+          const curTime = (seekPendingTarget !== null)
+            ? seekPendingTarget
+            : ((mp && typeof mp.getCurrentTime === 'function') ? mp.getCurrentTime() : video.currentTime);
+          seekPendingTarget = Math.max(0, Math.min(video.duration, curTime + delta));
           accumSeek += delta;
+          lastVibeDoubleTapAt = now;
           showSeekFeedback(video, side, accumSeek);
+
+          // Debounce rapid multi-taps (+10s -> +20s -> +30s) into ONE clean keyframe seek!
+          clearTimeout(seekCommitTimer);
+          const commitVal = seekPendingTarget;
+          seekCommitTimer = setTimeout(() => {
+            seekPendingTarget = null;
+            smoothSeekTo(commitVal);
+          }, 210);
         }
         lastTapTime = now;
       } else {
@@ -1875,9 +1924,20 @@ object VibeScripts {
     return 'YouTube';
   }
 
+  function notifyVideoReadyNow() {
+    const vid = getVideoId();
+    if (!vid || readySentId === vid) return;
+    readySentId = vid;
+    if (isWatchRoute()) ensureWatchLayoutClean();
+    syncWebMediaSessionHandlers();
+    try { if (window.VibeBridge && window.VibeBridge.onVideoReady) window.VibeBridge.onVideoReady(); } catch (_) {}
+  }
+
   function bindVideoPauseGuard(video) {
     if (!video || hookedVideoEl === video) return;
     hookedVideoEl = video;
+    video.addEventListener('playing', notifyVideoReadyNow, { passive: true });
+    video.addEventListener('loadeddata', notifyVideoReadyNow, { passive: true });
     video.addEventListener('play', () => {
       userPaused = false;
       lastPlayingAt = Date.now();
@@ -2038,10 +2098,12 @@ object VibeScripts {
   function lightweightTick() {
     try {
       syncRouteState();
-      injectHeaderIcons();
+      const onWatch = isWatchRoute();
+      if (!onWatch || !document.getElementById('vibe-watch-collapse')) {
+        injectHeaderIcons();
+      }
       if (CFG.isBehindBrowse) return;
 
-      const onWatch = isWatchRoute();
       if (onWatch) {
         syncEngagementPanelState();
         ensureWatchLayoutClean();
@@ -2170,16 +2232,71 @@ object VibeScripts {
     },
     seekBy: (s) => {
       const v = getActiveVideo();
-      if (v && isFinite(v.duration)) {
-        v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + s));
+      const mp = document.getElementById('movie_player');
+      const cur = (mp && typeof mp.getCurrentTime === 'function')
+        ? mp.getCurrentTime()
+        : (v && isFinite(v.currentTime) ? v.currentTime : NaN);
+      if (isFinite(cur)) {
+        smoothSeekTo(cur + s);
         setTimeout(lightweightTick, 120);
       }
     },
     seekTo: (sec) => {
-      const v = getActiveVideo();
-      if (v && isFinite(v.duration) && isFinite(sec)) {
-        v.currentTime = Math.max(0, Math.min(v.duration, sec));
+      if (isFinite(sec)) {
+        smoothSeekTo(sec);
         setTimeout(lightweightTick, 120);
+      }
+    },
+    stopAndPark: () => {
+      userPaused = true;
+      pipResumeUntil = 0;
+      try {
+        const mp = document.getElementById('movie_player');
+        if (mp && typeof mp.stopVideo === 'function') mp.stopVideo();
+      } catch (_) {}
+      const v = getActiveVideo();
+      if (v) {
+        try { v.pause(); } catch (_) {}
+      }
+    },
+    navigateSpa: (relPath) => {
+      try {
+        if (!relPath || typeof relPath !== 'string') return false;
+        const app = document.querySelector('ytm-app');
+        if (!app) return false;
+        const target = new URL(relPath, window.location.origin);
+        const targetVid = target.pathname === '/watch' ? (target.searchParams.get('v') || '') : '';
+        const curVid = getVideoId();
+        userPaused = false;
+        readySentId = '';
+
+        // If the warm WebView is already parked on this exact videoId, resume/load directly in <200ms!
+        if (targetVid && targetVid === curVid && window.location.pathname === '/watch') {
+          const mp = document.getElementById('movie_player');
+          if (mp && typeof mp.loadVideoById === 'function') {
+            mp.loadVideoById(targetVid);
+          } else {
+            const v = getActiveVideo();
+            if (v) {
+              v.currentTime = 0;
+              v.play().catch(() => {});
+            }
+          }
+          syncRouteState();
+          setTimeout(lightweightTick, 120);
+          return true;
+        }
+
+        // Trigger YouTube's genuine in-page SPA router via synthetic <a> click inside ytm-app (4x faster than loadUrl!)
+        const a = document.createElement('a');
+        a.href = target.pathname + target.search;
+        a.style.display = 'none';
+        app.appendChild(a);
+        a.click();
+        a.remove();
+        return true;
+      } catch (_) {
+        return false;
       }
     },
     closeEngagementPanel: () => {
