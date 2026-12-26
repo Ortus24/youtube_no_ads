@@ -50,6 +50,7 @@ import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -67,6 +68,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.vibecode.vibetube.adblock.AdBlocker
@@ -368,9 +370,12 @@ class MainActivity : AppCompatActivity() {
                     isOnWatchRoute = false
                     binding.swipeRefresh.isEnabled = false
                     if (!isMinimized && !isInPictureInPictureMode) applyWatchHeaderShift(false)
-                } else if (onWatch && !isMinimized && !isInPictureInPictureMode) {
+                } else if (onWatch) {
                     isOnWatchRoute = true
-                    applyWatchHeaderShift(true)
+                    if (!isMinimized && !isInPictureInPictureMode) applyWatchHeaderShift(true)
+                } else {
+                    isOnWatchRoute = false
+                    if (!isMinimized && !isInPictureInPictureMode) applyWatchHeaderShift(false)
                 }
             }
 
@@ -1361,6 +1366,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         applyLiveChatLayout()
+        binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setLiveChatOpen(true);", null)
         binding.liveChatPanel.animate().cancel()
         binding.liveChatPanel.alpha = 0f
         binding.liveChatPanel.visibility = View.VISIBLE
@@ -1382,6 +1388,7 @@ class MainActivity : AppCompatActivity() {
         stopLiveChatDrip(clearQueue = true)
         liveChatClient.stop()
         resetVideoSplitMargins()
+        binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setLiveChatOpen(false);", null)
         binding.liveChatPanel.animate().cancel()
         binding.liveChatPanel.visibility = View.GONE
         binding.liveChatSpinner.visibility = View.GONE
@@ -1761,12 +1768,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun navigateMainWebViewFast(url: String) {
-        val curUrl = binding.webView.url
-        val canUseSpa = try {
-            val curHost = Uri.parse(curUrl ?: "").host?.lowercase() ?: ""
+        val curUrl = binding.webView.url ?: ""
+        val targetIsShorts = url.contains("/shorts")
+        val currentIsShorts = curUrl.contains("/shorts") || isOnShortsRoute
+
+        // CRITICAL: Never SPA-transition into or out of /shorts via synthetic <a> clicks!
+        // YouTube's Watch (#movie_player) and Shorts (#player-shorts-container) players collide
+        // and leave a dead video (src="") when crossed via synthetic SPA clicks.
+        // Only use fast SPA switching for Watch -> Watch!
+        val canUseSpa = !targetIsShorts && !currentIsShorts && try {
+            val curUri = Uri.parse(curUrl)
+            val curHost = curUri.host?.lowercase() ?: ""
+            val curPath = curUri.path ?: ""
             val nextUri = Uri.parse(url)
             val nextHost = nextUri.host?.lowercase() ?: ""
-            curHost.endsWith("youtube.com") && nextHost.endsWith("youtube.com")
+            val nextPath = nextUri.path ?: ""
+            curHost.endsWith("youtube.com") &&
+                nextHost.endsWith("youtube.com") &&
+                curPath.startsWith("/watch") &&
+                nextPath.startsWith("/watch")
         } catch (_: Exception) {
             false
         }
@@ -1785,21 +1805,90 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         } else {
+            if (curUrl.isNotBlank() && curUrl != "about:blank") {
+                binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.stopAndPark();", null)
+            }
             binding.webView.loadUrl(url)
+        }
+    }
+
+    private fun openShortsClean(url: String) {
+        val cleanUrl = if (url.isBlank()) "https://m.youtube.com/shorts" else url
+            .replace("://www.youtube.com", "://m.youtube.com")
+            .replace("://youtube.com", "://m.youtube.com")
+        isOnWatchRoute = false
+        isOnShortsRoute = true
+        isEngagementPanelOpen = false
+        isEngagementPanelFullscreen = false
+        isWebOverlayOpen = false
+        hasActiveVideo = false
+        isVideoPlaying = false
+        currentVideoId = ""
+        closeLiveChat(unload = true)
+        restoreMainCardFullScreen(forWatch = false)
+        hideVideoLoadOverlay()
+        binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.stopAndPark();", null)
+        binding.webView.loadUrl(cleanUrl)
+    }
+
+    private fun exitShortsCleanly() {
+        isOnShortsRoute = false
+        isOnWatchRoute = false
+        hasActiveVideo = false
+        isVideoPlaying = false
+        isEngagementPanelOpen = false
+        isEngagementPanelFullscreen = false
+        isWebOverlayOpen = false
+        currentVideoId = ""
+        closeLiveChat(unload = true)
+        hideVideoLoadOverlay()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        stopBackgroundService()
+        updatePipParamsIfSupported()
+
+        binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.stopAndPark();", null)
+
+        if (behindLoaded) {
+            // Return INSTANTLY to behindWebView feed right where the user was browsing (zero reload!)
+            // and reset main webView to about:blank so no ghost Shorts player can corrupt the next video!
+            isMinimized = false
+            isMiniDismissed = true
+            binding.miniplayerOverlay.visibility = View.GONE
+            binding.mainCard.animate().cancel()
+            binding.mainCard.visibility = View.GONE
+            binding.webView.loadUrl("about:blank")
+            binding.webView.onPause()
+
+            val behindUrl = binding.behindWebView.url ?: ""
+            if (behindUrl.isBlank() || behindUrl == "about:blank" || behindUrl.contains("/shorts")) {
+                binding.behindWebView.loadUrl(YOUTUBE_HOME_URL)
+            }
+            binding.behindSwipeRefresh.alpha = 1f
+            binding.behindSwipeRefresh.visibility = View.VISIBLE
+            binding.behindWebView.onResume()
+            binding.behindSwipeRefresh.isEnabled = binding.behindWebView.scrollY == 0
+        } else {
+            // Fresh load of Home avoids YouTube mweb's broken empty-feed bug after history.back() from /shorts
+            restoreMainCardFullScreen(forWatch = false)
+            binding.webView.loadUrl(YOUTUBE_HOME_URL)
         }
     }
 
     private fun openVideoFromBehind(url: String) {
         val isShorts = url.contains("/shorts")
+        if (isShorts) {
+            openShortsClean(url)
+            return
+        }
         val incomingVid = extractVideoId(url)
         val activeVid = currentVideoId.ifBlank { extractVideoId(binding.webView.url) ?: "" }
-        if (!isShorts && isMinimized && !isMiniDismissed && !incomingVid.isNullOrBlank() && incomingVid == activeVid) {
+        if (isMinimized && !isMiniDismissed && !incomingVid.isNullOrBlank() && incomingVid == activeVid) {
             // Same video already active in miniplayer -> expand smoothly at current timestamp with ZERO reload!
             expandFromMiniplayer()
             return
         }
-        isOnWatchRoute = !isShorts && url.contains("/watch")
-        isOnShortsRoute = isShorts
+        isOnWatchRoute = url.contains("/watch")
+        isOnShortsRoute = false
         isEngagementPanelOpen = false
         isEngagementPanelFullscreen = false
         isWebOverlayOpen = false
@@ -1966,6 +2055,7 @@ class MainActivity : AppCompatActivity() {
                         binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.closeEngagementPanel();", null)
                     }
                     isOnWatchRoute && !isMinimized && !isMiniDismissed -> minimizeToBottomRight()
+                    isOnShortsRoute && !isMinimized && !isMiniDismissed -> exitShortsCleanly()
                     (isMinimized || isMiniDismissed) && binding.behindWebView.canGoBack() -> {
                         if (extractChannelKey(binding.behindWebView.url) != null) {
                             navigateBackFromHeader(isBehind = true, isChannel = true)
@@ -2218,7 +2308,10 @@ class MainActivity : AppCompatActivity() {
         }
         if (isLiveChatOpen && liveChatVideoId.isNotBlank()) {
             liveChatClient.start(liveChatVideoId)
-            binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.syncWebOverlayState(true);", null)
+            binding.webView.evaluateJavascript(
+                "window.__VIBE_CONTROLS__?.setLiveChatOpen(true);window.__VIBE_CONTROLS__?.syncWebOverlayState(true);",
+                null
+            )
         }
     }
 
@@ -2599,6 +2692,275 @@ class MainActivity : AppCompatActivity() {
     }
 
     // =========================================================================
+    // NATIVE VIDEO SETTINGS SHEET (Floats ON TOP OF Live Chat — never closes chat!)
+    // =========================================================================
+
+    private fun showVideoSettingsSheet(stateJson: String) {
+        hideSoftKeyboard()
+        val state = try { JSONObject(stateJson) } catch (_: Exception) { JSONObject() }
+        val curQuality = state.optString("curQuality", "auto")
+        val curQualityLabel = state.optString("curQualityLabel", "Tự động").ifBlank { "Tự động" }
+        val isAutoQuality = state.optBoolean("isAuto", true)
+        val curRate = state.optDouble("curRate", 1.0)
+        var loopEnabled = state.optBoolean("loop", false)
+        val activeCapCode = state.optString("activeCaptionCode", "")
+        val activeCapLabel = state.optString("activeCaptionLabel", "")
+
+        val qualities = ArrayList<Pair<String, String>>()
+        val qArr = state.optJSONArray("qualities")
+        if (qArr != null) {
+            for (i in 0 until qArr.length()) {
+                val obj = qArr.optJSONObject(i) ?: continue
+                val q = obj.optString("quality", "")
+                val lbl = obj.optString("label", q)
+                if (q.isNotBlank()) qualities.add(q to lbl)
+            }
+        }
+
+        val rates = ArrayList<Double>()
+        val rArr = state.optJSONArray("rates")
+        if (rArr != null) {
+            for (i in 0 until rArr.length()) {
+                val r = rArr.optDouble(i, Double.NaN)
+                if (!r.isNaN() && r > 0.0) rates.add(r)
+            }
+        }
+        if (rates.isEmpty()) rates.addAll(listOf(0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0))
+
+        val captions = ArrayList<Triple<String, String, String>>()
+        val cArr = state.optJSONArray("captions")
+        if (cArr != null) {
+            for (i in 0 until cArr.length()) {
+                val obj = cArr.optJSONObject(i) ?: continue
+                val code = obj.optString("code", "")
+                val kind = obj.optString("kind", "")
+                val name = obj.optString("name", code)
+                if (code.isNotBlank()) captions.add(Triple(code, kind, name))
+            }
+        }
+
+        fun formatRate(r: Double): String =
+            if (abs(r - 1.0) < 0.01) "Chuẩn" else "${if (r % 1.0 == 0.0) r.toInt().toString() else r.toString()}x"
+
+        val dialog = BottomSheetDialog(this, R.style.ThemeOverlay_VibeTube_BottomSheet)
+        val container = createNativeSheetContainer()
+
+        fun addSettingRow(title: String, value: String, onClick: () -> Unit) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(20), dp(14), dp(20), dp(14))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { onClick() }
+            }
+            val tvTitle = TextView(this).apply {
+                text = title
+                setTextColor(Color.WHITE)
+                textSize = 15f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val tvVal = TextView(this).apply {
+                text = value
+                setTextColor(Color.parseColor("#A1A1AA"))
+                textSize = 13.5f
+            }
+            row.addView(tvTitle)
+            row.addView(tvVal)
+            container.addView(row)
+        }
+
+        val qualitySummary = if (isAutoQuality) "Tự động ($curQualityLabel)  ›" else "$curQualityLabel  ›"
+        addSettingRow("Chất lượng", qualitySummary) {
+            dialog.dismiss()
+            showVideoQualityPickerSheet(qualities, curQuality, curQualityLabel, isAutoQuality)
+        }
+
+        addSettingRow("Tốc độ phát", "${formatRate(curRate)}  ›") {
+            dialog.dismiss()
+            showVideoSpeedPickerSheet(rates, curRate)
+        }
+
+        if (captions.isNotEmpty()) {
+            val capSummary = if (activeCapCode.isNotBlank()) "${activeCapLabel.ifBlank { activeCapCode }}  ›" else "Đang tắt  ›"
+            addSettingRow("Phụ đề", capSummary) {
+                dialog.dismiss()
+                showVideoCaptionsPickerSheet(captions, activeCapCode)
+            }
+        }
+
+        addSettingRow("Vòng lặp video", if (loopEnabled) "Đang bật" else "Đang tắt") {
+            loopEnabled = !loopEnabled
+            binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.toggleLoop();", null)
+            Toast.makeText(
+                this,
+                if (loopEnabled) "Đã bật vòng lặp video" else "Đã tắt vòng lặp video",
+                Toast.LENGTH_SHORT
+            ).show()
+            dialog.dismiss()
+        }
+
+        val sleepBadge = currentSleepBadgeText().ifEmpty { getString(R.string.sleep_opt_off) }
+        addSettingRow("Hẹn giờ tắt ứng dụng", "$sleepBadge  ›") {
+            dialog.dismiss()
+            showSleepTimerSheet()
+        }
+
+        if (isLandscapeWatchMode()) {
+            addSettingRow("Tùy chỉnh hiển thị Live Chat", "Mở  ›") {
+                dialog.dismiss()
+                showLiveChatStylePanel()
+            }
+        }
+
+        dialog.setContentView(wrapSheetScroll(container))
+        dialog.behavior.skipCollapsed = true
+        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        dialog.setOnDismissListener {
+            if (customFullscreenView != null && !isInPictureInPictureMode) hideSystemBars()
+        }
+        dialog.show()
+    }
+
+    private fun createNativeSheetContainer(titleText: String? = null): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#141418"))
+            setPadding(0, dp(10), 0, dp(18))
+
+            // Top drag handle pill
+            addView(View(this@MainActivity).apply {
+                setBackgroundResource(R.drawable.bg_sheet_handle)
+                layoutParams = LinearLayout.LayoutParams(dp(38), dp(4)).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    bottomMargin = dp(10)
+                }
+            })
+
+            if (!titleText.isNullOrBlank()) {
+                addView(TextView(this@MainActivity).apply {
+                    text = titleText
+                    setTextColor(Color.WHITE)
+                    textSize = 16f
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(dp(20), dp(4), dp(20), dp(10))
+                })
+                addView(View(this@MainActivity).apply {
+                    setBackgroundColor(Color.parseColor("#24242A"))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+                })
+            }
+        }
+    }
+
+    private fun wrapSheetScroll(content: View): ScrollView {
+        return ScrollView(this).apply {
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(content)
+        }
+    }
+
+    private fun addPickerOptionRow(parent: LinearLayout, label: String, selected: Boolean, onPick: () -> Unit) {
+        val tv = TextView(this).apply {
+            text = if (selected) "✓   $label" else "      $label"
+            setTextColor(if (selected) Color.WHITE else Color.parseColor("#D4D4D8"))
+            setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            textSize = 15f
+            setPadding(dp(20), dp(13), dp(20), dp(13))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onPick() }
+        }
+        parent.addView(tv)
+    }
+
+    private fun showVideoQualityPickerSheet(
+        qualities: List<Pair<String, String>>,
+        curQuality: String,
+        curQualityLabel: String,
+        isAuto: Boolean
+    ) {
+        val dialog = BottomSheetDialog(this, R.style.ThemeOverlay_VibeTube_BottomSheet)
+        val container = createNativeSheetContainer("Chất lượng video")
+
+        addPickerOptionRow(container, "Tự động ($curQualityLabel)", isAuto) {
+            binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setVideoQuality('auto');", null)
+            Toast.makeText(this, "Chất lượng: Tự động", Toast.LENGTH_SHORT).show()
+            dialog.dismiss()
+        }
+
+        for ((qKey, qLabel) in qualities) {
+            val isSelected = !isAuto && (qKey == curQuality || qLabel == curQualityLabel)
+            addPickerOptionRow(container, qLabel, isSelected) {
+                val quoted = JSONObject.quote(qKey)
+                binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setVideoQuality($quoted);", null)
+                Toast.makeText(this, "Đang chuyển chất lượng: $qLabel", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+        }
+
+        dialog.setContentView(wrapSheetScroll(container))
+        dialog.behavior.skipCollapsed = true
+        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        dialog.setOnDismissListener {
+            if (customFullscreenView != null && !isInPictureInPictureMode) hideSystemBars()
+        }
+        dialog.show()
+    }
+
+    private fun showVideoSpeedPickerSheet(rates: List<Double>, curRate: Double) {
+        val dialog = BottomSheetDialog(this, R.style.ThemeOverlay_VibeTube_BottomSheet)
+        val container = createNativeSheetContainer("Tốc độ phát")
+
+        for (r in rates) {
+            val label = if (abs(r - 1.0) < 0.01) "Chuẩn" else "${if (r % 1.0 == 0.0) r.toInt().toString() else r.toString()}x"
+            addPickerOptionRow(container, label, abs(r - curRate) < 0.02) {
+                binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setPlaybackRate($r);", null)
+                Toast.makeText(this, "Tốc độ phát: $label", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+        }
+
+        dialog.setContentView(wrapSheetScroll(container))
+        dialog.behavior.skipCollapsed = true
+        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        dialog.setOnDismissListener {
+            if (customFullscreenView != null && !isInPictureInPictureMode) hideSystemBars()
+        }
+        dialog.show()
+    }
+
+    private fun showVideoCaptionsPickerSheet(captions: List<Triple<String, String, String>>, activeCode: String) {
+        val dialog = BottomSheetDialog(this, R.style.ThemeOverlay_VibeTube_BottomSheet)
+        val container = createNativeSheetContainer("Phụ đề")
+
+        addPickerOptionRow(container, "Tắt phụ đề", activeCode.isBlank()) {
+            binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setCaptionTrack('', '');", null)
+            Toast.makeText(this, "Đã tắt phụ đề", Toast.LENGTH_SHORT).show()
+            dialog.dismiss()
+        }
+
+        for ((code, kind, name) in captions) {
+            addPickerOptionRow(container, name, code == activeCode) {
+                val qCode = JSONObject.quote(code)
+                val qKind = JSONObject.quote(kind)
+                binding.webView.evaluateJavascript("window.__VIBE_CONTROLS__?.setCaptionTrack($qCode, $qKind);", null)
+                Toast.makeText(this, "Phụ đề: $name", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+        }
+
+        dialog.setContentView(wrapSheetScroll(container))
+        dialog.behavior.skipCollapsed = true
+        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        dialog.setOnDismissListener {
+            if (customFullscreenView != null && !isInPictureInPictureMode) hideSystemBars()
+        }
+        dialog.show()
+    }
+
+    // =========================================================================
     // SETTINGS SHEET
     // =========================================================================
 
@@ -2734,6 +3096,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun openShortsClean(url: String) {
+            runOnUiThread { this@MainActivity.openShortsClean(url) }
+        }
+
+        @JavascriptInterface
+        fun exitShorts() {
+            runOnUiThread { exitShortsCleanly() }
+        }
+
+        @JavascriptInterface
         fun openChannelAndMinimize(url: String) {
             if (url.isBlank()) return
             runOnUiThread { this@MainActivity.openChannelAndMinimize(url) }
@@ -2756,6 +3128,11 @@ class MainActivity : AppCompatActivity() {
         fun openLiveChat(videoId: String) {
             if (videoId.isBlank()) return
             runOnUiThread { this@MainActivity.openLiveChat(videoId) }
+        }
+
+        @JavascriptInterface
+        fun openVideoSettingsSheet(stateJson: String) {
+            runOnUiThread { showVideoSettingsSheet(stateJson) }
         }
 
         @JavascriptInterface

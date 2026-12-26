@@ -13,8 +13,8 @@ android {
         applicationId = "com.vibecode.vibetube"
         minSdk = 26
         targetSdk = 34
-        versionCode = 35
-        versionName = "3.35.0"
+        versionCode = 37
+        versionName = "3.37.0"
     }
 
     buildTypes {

@@ -221,6 +221,19 @@ object VibeScripts {
         }
       }
 
+      // 1b) Shorts lockup cards whose inner click target sits outside <a>
+      const shortsCard = target.closest('ytm-shorts-lockup-view-model, ytm-reel-item-renderer');
+      if (shortsCard) {
+        const innerA = shortsCard.querySelector('a[href*="/shorts"]');
+        const sHref = innerA ? (innerA.getAttribute('href') || innerA.href) : 'https://m.youtube.com/shorts';
+        if (openMediaInMain(sHref)) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          return;
+        }
+      }
+
       // 2) Bottom pivot bar "Shorts" tab (SPA click without <a> href) -> open in main WebView!
       const pivot = target.closest('ytm-pivot-bar-item-renderer');
       if (pivot) {
@@ -1385,6 +1398,9 @@ object VibeScripts {
       lastRouteKey = routeKey;
 
       const vidChanged = onWatch && vid && vid !== lastWatchVid;
+      if (vidChanged || !onWatch) {
+        manualQualityLocked = '';
+      }
       if (onWatch && vid !== lastWatchVid) {
         hideSpaLoaderNow();
         lastWatchVid = vid;
@@ -1397,6 +1413,8 @@ object VibeScripts {
       } else if (!onWatch) {
         lastWatchVid = '';
         if (onShorts) {
+          setHtmlClass('vibe-mini-mode', false);
+          setHtmlClass('vibe-pip-mode', false);
           hideSpaLoaderNow();
           setTimeout(skipShortsAdIfActive, 180);
           setTimeout(skipShortsAdIfActive, 600);
@@ -1681,13 +1699,46 @@ object VibeScripts {
     }
 
     document.addEventListener('click', function(e) {
+      const target = e.target;
+      if (!target || !target.closest) return;
+
+      // 0) Clean Shorts exit via top-left Back arrow (avoids YouTube mweb empty-feed & dead-player bugs!)
+      if (isShortsRoute()) {
+        const shortsBack = target.closest(
+          'button.mobile-topbar-back-arrow, ' +
+          'ytm-mobile-topbar-renderer button[aria-label*="Back"], ' +
+          'ytm-mobile-topbar-renderer button[aria-label*="Quay lại"]'
+        );
+        if (shortsBack && window.VibeBridge && window.VibeBridge.exitShorts) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          window.VibeBridge.exitShorts();
+          return;
+        }
+        return;
+      }
+
       if (!isWatchRoute()) return;
       if (document.documentElement &&
           (document.documentElement.classList.contains('vibe-mini-mode') ||
            document.documentElement.classList.contains('vibe-pip-mode'))) return;
 
-      const target = e.target;
-      if (!target || !target.closest) return;
+      // 0b) Tapping a Shorts card while watching a long video -> clean full load (avoids Watch/Shorts player collision!)
+      const shortsAnchor = target.closest('a[href*="/shorts"]');
+      if (shortsAnchor) {
+        const sHref = shortsAnchor.getAttribute('href') || shortsAnchor.href;
+        try {
+          const full = new URL(sHref, window.location.origin).href;
+          if (window.VibeBridge && window.VibeBridge.openShortsClean) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            window.VibeBridge.openShortsClean(full);
+            return;
+          }
+        } catch (_) {}
+      }
 
       // 1) Explicit <a href="/@..."> or <a href="/channel/..."> (related videos, comments, description)
       const anchor = target.closest('a[href]');
@@ -2264,8 +2315,131 @@ object VibeScripts {
   // =========================================================================
   let lastPanelKey = '';
   let lastWebOverlayOpen = false;
+  let liveChatOpenFlag = false;
+  let manualQualityLocked = '';
   let panelObserverStarted = false;
   const observedOverlayHosts = new WeakSet();
+
+  function collectPlayerSettings() {
+    const out = {
+      curQuality: 'auto',
+      curQualityLabel: 'Tự động',
+      isAuto: !manualQualityLocked,
+      qualities: [],
+      curRate: 1.0,
+      rates: [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2],
+      loop: false,
+      captions: [],
+      activeCaptionCode: '',
+      activeCaptionLabel: ''
+    };
+    try {
+      const mp = document.getElementById('movie_player');
+      const v = getActiveVideo();
+      if (v) {
+        out.loop = !!v.loop;
+        if (isFinite(v.playbackRate) && v.playbackRate > 0) out.curRate = v.playbackRate;
+      }
+      if (mp) {
+        if (typeof mp.getPlaybackQuality === 'function') {
+          out.curQuality = mp.getPlaybackQuality() || 'auto';
+        }
+        if (typeof mp.getPlaybackQualityLabel === 'function') {
+          out.curQualityLabel = mp.getPlaybackQualityLabel() || out.curQuality;
+        }
+        if (typeof mp.getPlaybackRate === 'function') {
+          const r = mp.getPlaybackRate();
+          if (isFinite(r) && r > 0) out.curRate = r;
+        }
+        if (typeof mp.getAvailablePlaybackRates === 'function') {
+          const rs = mp.getAvailablePlaybackRates();
+          if (Array.isArray(rs) && rs.length > 0) out.rates = rs;
+        }
+        const seenQ = Object.create(null);
+        if (typeof mp.getAvailableQualityData === 'function') {
+          const qd = mp.getAvailableQualityData();
+          if (Array.isArray(qd)) {
+            for (let i = 0; i < qd.length; i++) {
+              const item = qd[i];
+              if (!item || !item.quality || item.quality === 'auto') continue;
+              if (item.isPlayable === false) continue;
+              const key = item.quality + '|' + (item.qualityLabel || '');
+              if (seenQ[key]) continue;
+              seenQ[key] = true;
+              out.qualities.push({
+                quality: String(item.quality),
+                label: String(item.qualityLabel || item.quality)
+              });
+            }
+          }
+        }
+        if (out.qualities.length === 0 && typeof mp.getAvailableQualityLevels === 'function') {
+          const labelMap = {
+            highres: '4K', hd2160: '2160p', hd1440: '1440p',
+            hd1080: '1080p', hd720: '720p', large: '480p',
+            medium: '360p', small: '240p', tiny: '144p'
+          };
+          const ql = mp.getAvailableQualityLevels();
+          if (Array.isArray(ql)) {
+            for (let i = 0; i < ql.length; i++) {
+              const q = ql[i];
+              if (!q || q === 'auto' || seenQ[q]) continue;
+              seenQ[q] = true;
+              out.qualities.push({ quality: String(q), label: labelMap[q] || String(q) });
+            }
+          }
+        }
+        if (typeof mp.getOption === 'function') {
+          const tracks = mp.getOption('captions', 'tracklist');
+          if (Array.isArray(tracks)) {
+            for (let i = 0; i < tracks.length; i++) {
+              const tr = tracks[i];
+              if (!tr || !tr.languageCode) continue;
+              out.captions.push({
+                code: String(tr.languageCode),
+                kind: String(tr.kind || ''),
+                name: String(tr.displayName || tr.languageName || tr.languageCode)
+              });
+            }
+          }
+          const curTr = mp.getOption('captions', 'track');
+          if (curTr && curTr.languageCode) {
+            out.activeCaptionCode = String(curTr.languageCode);
+            out.activeCaptionLabel = String(curTr.displayName || curTr.languageName || curTr.languageCode);
+          }
+        }
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  // When Live Chat is open, intercept player Settings gear tap BEFORE YouTube's web sheet opens
+  // so VibeTube opens a Native Android Video Settings sheet ON TOP OF Live Chat (never hides chat!)
+  if (!CFG.isBehindBrowse) {
+    document.addEventListener('click', function(e) {
+      if (!liveChatOpenFlag || !isWatchRoute()) return;
+      const t = e.target;
+      if (!t || !t.closest) return;
+      const settingsBtn = t.closest(
+        '.player-settings-icon, .ytp-settings-button, ' +
+        'ytm-custom-control button[aria-label*="Playback Settings"], ' +
+        'ytm-custom-control button[aria-label*="Settings"], ' +
+        'ytm-custom-control button[aria-label*="Cài đặt"], ' +
+        '#player-control-container button[aria-label*="Playback Settings"], ' +
+        '#player-control-container button[aria-label*="Settings"], ' +
+        '#player-control-container button[aria-label*="Cài đặt"]'
+      );
+      if (!settingsBtn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      try {
+        if (window.VibeBridge && window.VibeBridge.openVideoSettingsSheet) {
+          window.VibeBridge.openVideoSettingsSheet(JSON.stringify(collectPlayerSettings()));
+        }
+      } catch (_) {}
+    }, true);
+  }
 
   function isVisibleOverlayEl(el) {
     if (!el || !el.isConnected) return false;
@@ -2813,10 +2987,12 @@ object VibeScripts {
         const mp = document.getElementById('movie_player');
         if (mp && typeof mp.stopVideo === 'function') mp.stopVideo();
       } catch (_) {}
-      const v = getActiveVideo();
-      if (v) {
-        try { v.pause(); } catch (_) {}
-      }
+      try {
+        const vids = document.querySelectorAll('video');
+        for (let i = 0; i < vids.length; i++) {
+          try { vids[i].pause(); } catch (_) {}
+        }
+      } catch (_) {}
     },
     navigateSpa: (relPath) => {
       try {
@@ -2896,6 +3072,79 @@ object VibeScripts {
     },
     syncWebOverlayState: (force) => {
       syncWebOverlayState(!!force);
+    },
+    setLiveChatOpen: (open) => {
+      liveChatOpenFlag = !!open;
+      setHtmlClass('vibe-livechat-open', !!open);
+    },
+    setVideoQuality: (quality) => {
+      try {
+        const mp = document.getElementById('movie_player');
+        if (!mp) return false;
+        if (!quality || quality === 'auto' || quality === 'default') {
+          manualQualityLocked = '';
+          if (typeof mp.setPlaybackQualityRange === 'function') {
+            try { mp.setPlaybackQualityRange('tiny', 'highres'); } catch (_) {}
+          }
+          if (typeof mp.setPlaybackQuality === 'function') mp.setPlaybackQuality('default');
+        } else {
+          manualQualityLocked = String(quality);
+          if (typeof mp.setPlaybackQualityRange === 'function') {
+            mp.setPlaybackQualityRange(manualQualityLocked, manualQualityLocked);
+          }
+          if (typeof mp.setPlaybackQuality === 'function') {
+            mp.setPlaybackQuality(manualQualityLocked);
+          }
+        }
+        return true;
+      } catch (_) {
+        return false;
+      }
+    },
+    setPlaybackRate: (rate) => {
+      try {
+        const r = Number(rate);
+        if (!isFinite(r) || r <= 0) return false;
+        const mp = document.getElementById('movie_player');
+        if (mp && typeof mp.setPlaybackRate === 'function') mp.setPlaybackRate(r);
+        const v = getActiveVideo();
+        if (v) v.playbackRate = r;
+        return true;
+      } catch (_) {
+        return false;
+      }
+    },
+    toggleLoop: () => {
+      try {
+        const v = getActiveVideo();
+        if (!v) return false;
+        v.loop = !v.loop;
+        return v.loop;
+      } catch (_) {
+        return false;
+      }
+    },
+    setCaptionTrack: (langCode, kind) => {
+      try {
+        const mp = document.getElementById('movie_player');
+        if (!mp || typeof mp.setOption !== 'function') return false;
+        if (!langCode) {
+          mp.setOption('captions', 'track', {});
+          if (typeof mp.unloadModule === 'function') {
+            try { mp.unloadModule('captions'); } catch (_) {}
+          }
+        } else {
+          if (typeof mp.loadModule === 'function') {
+            try { mp.loadModule('captions'); } catch (_) {}
+          }
+          const track = { languageCode: String(langCode) };
+          if (kind) track.kind = String(kind);
+          mp.setOption('captions', 'track', track);
+        }
+        return true;
+      } catch (_) {
+        return false;
+      }
     },
     closeEngagementPanel: () => {
       try {
