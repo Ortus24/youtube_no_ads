@@ -42,8 +42,12 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putString(KEY_LAND_CHAT_STYLE, value).apply()
 
     var landscapeChatWidthPercent: Int
-        get() = prefs.getInt(KEY_LAND_CHAT_WIDTH, 30).coerceIn(22, 48)
-        set(value) = prefs.edit().putInt(KEY_LAND_CHAT_WIDTH, value.coerceIn(22, 48)).apply()
+        get() = prefs.getInt(KEY_LAND_CHAT_WIDTH, 30).coerceIn(22, 58)
+        set(value) = prefs.edit().putInt(KEY_LAND_CHAT_WIDTH, value.coerceIn(22, 58)).apply()
+
+    var floatingChatHeightPercent: Int
+        get() = prefs.getInt(KEY_FLOAT_CHAT_HEIGHT, 64).coerceIn(30, 92)
+        set(value) = prefs.edit().putInt(KEY_FLOAT_CHAT_HEIGHT, value.coerceIn(30, 92)).apply()
 
     var landscapeChatOpacityPercent: Int
         get() = prefs.getInt(KEY_LAND_CHAT_OPACITY, 45).coerceIn(0, 95)
@@ -97,6 +101,7 @@ class AppPreferences(context: Context) {
         private const val KEY_BLOCKED_COUNT = "blocked_ads_count"
         private const val KEY_LAND_CHAT_STYLE = "landscape_chat_style"
         private const val KEY_LAND_CHAT_WIDTH = "landscape_chat_width_pct"
+        private const val KEY_FLOAT_CHAT_HEIGHT = "floating_chat_height_pct"
         private const val KEY_LAND_CHAT_OPACITY = "landscape_chat_opacity_pct"
         private const val KEY_LAND_CHAT_LEFT = "landscape_chat_dock_left"
         private const val KEY_LAND_CHAT_FONT = "landscape_chat_font_level"

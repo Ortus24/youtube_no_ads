@@ -37,6 +37,10 @@
     <string name="live_chat_dock_right">Cạnh phải</string>
     <string name="live_chat_hide_input">Ẩn ô nhập</string>
     <string name="live_chat_show_input">Hiện ô nhập</string>
+    <string name="live_chat_style_title">Tùy chỉnh Live Chat</string>
+    <string name="live_chat_height_label">Chiều cao</string>
+    <string name="action_confirm">Xác nhận</string>
+    <string name="action_cancel">Hủy</string>
 
     <string name="sleep_timer_title">Hẹn giờ tắt ứng dụng</string>
     <string name="sleep_timer_desc">Tự động dừng phát và tắt app khi hết giờ hoặc hết video</string>
@@ -49,7 +53,7 @@
     <string name="sleep_opt_60m">60 phút (1 tiếng)</string>
     <string name="sleep_opt_custom">Tùy chỉnh thời gian...</string>
 
-    <string name="settings_title">Cài đặt VibeTube v3.37</string>
+    <string name="settings_title">Cài đặt VibeTube v3.39</string>
     <string name="settings_blocked_summary">Đã chặn %1$d quảng cáo · Đồng bộ 100%% tài khoản YouTube</string>
 
     <string name="setting_adblock">Chặn quảng cáo YouTube</string>
